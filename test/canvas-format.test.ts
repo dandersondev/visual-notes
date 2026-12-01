@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { visualNotesToCanvas, canvasToVisualNotes, isVisualNotesCanvas, type CanvasData } from '../src/canvas-format';
 import type {
   VisualNotesFile, TileCard, StickyCard, ChecklistCard, KanbanBoardCard, GroupCard, Connection, StoryboardCard,
-  ColumnCard, CalendarCard,
+  ColumnCard, CalendarCard, AudioCard,
 } from '../src/file-types';
 
 function board(cards: VisualNotesFile['cards'], connections: Connection[] = []): VisualNotesFile {
@@ -10,6 +10,30 @@ function board(cards: VisualNotesFile['cards'], connections: Connection[] = []):
 }
 
 describe('canvas-format round trips', () => {
+  it('keeps an unrecorded voice memo as readable native Canvas text', () => {
+    const memo: AudioCard = {
+      id: 'memo', kind: 'audio', voiceMemo: true, title: 'Campaign idea',
+      x: 20, y: 40, w: 280, h: 140, source: { type: 'vault', path: '' },
+    };
+    const canvas = visualNotesToCanvas(board([memo]));
+
+    expect(canvas.nodes[0]).toMatchObject({ type: 'text', text: 'Campaign idea\nNo recording yet.' });
+    expect(canvas.nodes[0]).not.toHaveProperty('file');
+    expect(canvasToVisualNotes(canvas).cards[0]).toEqual(memo);
+  });
+
+  it.each(['webm', 'm4a'])('projects a recorded %s memo as a playable native file reference', (extension) => {
+    const path = `_Assets/Audio/Voice memo.${extension}`;
+    const memo: AudioCard = {
+      id: 'memo', kind: 'audio', voiceMemo: true, title: 'Campaign idea',
+      x: 20, y: 40, w: 280, h: 140, source: { type: 'vault', path },
+    };
+    const canvas = visualNotesToCanvas(board([memo]));
+
+    expect(canvas.nodes[0]).toMatchObject({ type: 'file', file: path });
+    expect(canvasToVisualNotes(canvas).cards[0]).toEqual(memo);
+  });
+
   it('round-trips a storyboard as one node with nested sections, shots, ink, and objects', () => {
     const storyboard: StoryboardCard = {
       id: 'sb1', kind: 'storyboard', title: 'Opening', view: 'filmstrip', previewSize: 'lg', x: 10, y: 20, w: 640, h: 380,

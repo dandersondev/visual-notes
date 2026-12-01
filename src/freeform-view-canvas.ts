@@ -1,6 +1,7 @@
 import {
   TFile, TFolder, Notice, setIcon,
 } from 'obsidian';
+import { VOICE_MEMO_HEIGHT } from './freeform-view-cards-voice-memo';
 // Pressure-aware tapered stroke outlines for the Pen tool.
 // perfect-freehand by Steve Ruiz, MIT license:
 // https://github.com/steveruizok/perfect-freehand
@@ -33,6 +34,7 @@ import {
   screenToCanvas, clampZoom,
 } from './canvas/pan-zoom';
 import { sortAssetFile, saveNewAsset } from './asset-manager';
+import { isAudioFilePath } from './audio-files';
 import { isVisualNotesOwnedFile } from './file-io';
 import {
   TILE_DEFAULT_W, TILE_DEFAULT_H, STICKY_DEFAULT_W, STICKY_DEFAULT_H,
@@ -44,7 +46,7 @@ import {
   MAP_DEFAULT_W, MAP_DEFAULT_H, SWATCH_DEFAULT_W, SWATCH_DEFAULT_H,
   FILE_DEFAULT_W, FILE_DEFAULT_H,
   CALLOUT_DEFAULT_W, CALLOUT_DEFAULT_H, GROUP_DEFAULT_W, GROUP_DEFAULT_H,
-  AUDIO_EXTS, VIDEO_EXTS,
+  VIDEO_EXTS,
   KANBAN_DEFAULT_W, KANBAN_DEFAULT_H, COLUMN_DEFAULT_W, COLUMN_DEFAULT_H,
   CALENDAR_DEFAULT_W, CALENDAR_DEFAULT_H,
   CHECKERS_DEFAULT_W, CHECKERS_DEFAULT_H,
@@ -224,6 +226,7 @@ function connAnchors(conn: Connection): [Anchor | null, Anchor | null] {
 
 export const canvasMethods = {
   disposeCardResources(this: FreeformRenderer, id: string): void {
+    this.pruneVoiceMemos();
     this.tableGridResizeObs.get(id)?.disconnect();
     this.tableGridResizeObs.delete(id);
     this.textCardResizeObs.get(id)?.disconnect();
@@ -556,6 +559,8 @@ export const canvasMethods = {
         this.addImageAt(this.applySnap(cp.x - IMAGE_DEFAULT_W / 2), this.applySnap(cp.y - IMAGE_DEFAULT_H / 2))));
       menu.addItem(i => i.setTitle('Audio').setIcon('music').onClick(() =>
         this.addAudioAt(this.applySnap(cp.x - AUDIO_DEFAULT_W / 2), this.applySnap(cp.y - AUDIO_DEFAULT_H / 2))));
+      menu.addItem(i => i.setTitle('Voice memo').setIcon('mic').onClick(() =>
+        this.addVoiceMemoAt(this.applySnap(cp.x - AUDIO_DEFAULT_W / 2), this.applySnap(cp.y - VOICE_MEMO_HEIGHT / 2))));
       // Missing from this menu until 1.1.31, though present in the toolbar
       // overflow and the "/" palette since video cards arrived in 1.1.27.
       // It matters most on a tablet: long-press is the way things get added
@@ -697,7 +702,7 @@ export const canvasMethods = {
             const cp = screenToCanvas(e.clientX - rect.left + offsetX, e.clientY - rect.top, this.vp);
             await this.handleDroppedImage(f, this.applySnap(cp.x - IMAGE_DEFAULT_W / 2), this.applySnap(cp.y - IMAGE_DEFAULT_H / 2));
             offsetX += IMAGE_DEFAULT_W + 16;
-          } else if (f.type.startsWith('audio/')) {
+          } else if (f.type.startsWith('audio/') || isAudioFilePath(f.name)) {
             const cp = screenToCanvas(e.clientX - rect.left + offsetX, e.clientY - rect.top, this.vp);
             await this.handleDroppedAudio(f, this.applySnap(cp.x - AUDIO_DEFAULT_W / 2), this.applySnap(cp.y - AUDIO_DEFAULT_H / 2));
             offsetX += AUDIO_DEFAULT_W + 16;
@@ -815,7 +820,7 @@ export const canvasMethods = {
         };
         this.pushUndo(); this.board.cards.push(card); await this.saveNow();
         this.createCardEl(card); this.selection.select(card.id); this.refreshSelectionVisuals();
-      } else if (AUDIO_EXTS.includes(ext)) {
+      } else if (isAudioFilePath(vf.path)) {
         const newPath = await sortAssetFile(this.app, vf);
         const card: AudioCard = {
           id: crypto.randomUUID(), kind: 'audio',
@@ -1265,7 +1270,7 @@ export const canvasMethods = {
       // logic only ever runs when exactly one card is selected/dragged
       // (`startPos.size === 1` below), so no candidate container is itself
       // moving mid-drag and its rect can't go stale.
-      const isKanbanEligible = card.kind === 'image' || card.kind === 'audio' || card.kind === 'sticky';
+      const isKanbanEligible = card.kind === 'image' || (card.kind === 'audio' && !!card.source.path) || card.kind === 'sticky';
       const isColumnEligible = isColumnChildKind(card.kind);
       const dropCandidates: { id: string; kind: 'kanban' | 'column'; rect: DOMRect }[] = [];
       if ((isKanbanEligible || isColumnEligible) && startPos.size === 1) {
@@ -1511,7 +1516,7 @@ export const canvasMethods = {
           this.scheduleSave();
           return;
         }
-        if (dragMoved && hoveredCardId && hoveredKind === 'kanban' && (card.kind === 'image' || card.kind === 'audio' || card.kind === 'sticky')) {
+        if (dragMoved && hoveredCardId && hoveredKind === 'kanban' && (card.kind === 'image' || (card.kind === 'audio' && !!card.source.path) || card.kind === 'sticky')) {
           const targetEl = this.cardEls.get(hoveredCardId);
           const elRect = el.getBoundingClientRect();
           // A legacy single-column card has exactly one items list; a board
@@ -2046,6 +2051,8 @@ export const canvasMethods = {
         this.addImageAt(s(cx - IMAGE_DEFAULT_W / 2), s(cy - IMAGE_DEFAULT_H / 2)); break;
       case 'audio':
         this.addAudioAt(s(cx - AUDIO_DEFAULT_W / 2), s(cy - AUDIO_DEFAULT_H / 2)); break;
+      case 'voice-memo':
+        this.addVoiceMemoAt(s(cx - AUDIO_DEFAULT_W / 2), s(cy - VOICE_MEMO_HEIGHT / 2)); break;
       case 'video':
         this.addVideoAt(s(cx - VIDEO_DEFAULT_W / 2), s(cy - VIDEO_DEFAULT_H / 2)); break;
       case 'bookmark':

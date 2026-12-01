@@ -8,7 +8,7 @@ import type { FreeformCollaborationConfig } from './freeform-view';
 import type { SaveStatus } from './save-queue';
 import { DEFAULT_PEN_DRAW_OPTIONS } from './pen-options-panel';
 import { ensureCollaborationIdentity } from './collaboration-identity';
-import { relinkBoardData } from './asset-manager';
+import { relinkBoardData, repairVoiceMemoDrops } from './asset-manager';
 import { CreateBoardModal } from './create-board-modal';
 import { findBoardPathForRoom, loadBoardRoom, saveBoardRoom } from './collaboration-rooms';
 
@@ -100,12 +100,11 @@ export class VisualNotesView extends FileView {
       );
     }
 
-    if (this.plugin.settings.autoRelinkOnOpen) {
-      const fixed = relinkBoardData(this.app, board);
-      if (fixed > 0) {
-        await writeBoardFile(this.app, file, board);
-        new Notice(`Visual Notes: Fixed ${fixed} broken link${fixed === 1 ? '' : 's'}.`);
-      }
+    const repairedMemos = repairVoiceMemoDrops(this.app, board);
+    const relinked = this.plugin.settings.autoRelinkOnOpen ? relinkBoardData(this.app, board) : 0;
+    if (repairedMemos > 0 || relinked > 0) {
+      await writeBoardFile(this.app, file, board);
+      if (relinked > 0) new Notice(`Visual Notes: Fixed ${relinked} broken link${relinked === 1 ? '' : 's'}.`);
     }
 
     await this.renderBoard(board, file);

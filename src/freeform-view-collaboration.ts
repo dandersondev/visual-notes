@@ -185,7 +185,15 @@ export const collaborationMethods = {
   },
 
   applyCollaborationState(this: FreeformRenderer, state: CollaborationSessionState): void {
+    const roleChanged = this.collaborationState?.role !== state.role;
     this.collaborationState = state;
+    this.pruneVoiceMemos();
+    if (roleChanged) {
+      for (const card of this.board.cards) {
+        const memos = card.kind === 'column' ? card.children : [card];
+        if (memos.some(c => c.kind === 'audio' && c.voiceMemo && !c.source.path)) this.refreshCardEl(card.id);
+      }
+    }
     // A reconnect that succeeds retires the message that explained the
     // failure -- leaving it up would misreport a working room as broken.
     if (state.status === 'connected') this.collaborationErrorMessage = null;

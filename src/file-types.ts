@@ -412,6 +412,9 @@ export interface AudioCard extends BaseCard {
   kind: 'audio';
   source: { type: 'vault'; path: string };
   title?: string;
+  // A memo starts with an empty path; recording fills it with a normal vault
+  // audio file. Live microphone/recorder state never belongs in board data.
+  voiceMemo?: boolean;
 }
 
 // A vault video played in place on the canvas, rather than an icon you have to

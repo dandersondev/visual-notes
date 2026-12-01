@@ -1,11 +1,11 @@
 import { App, TFile, Notice, Platform } from 'obsidian';
 import { VisualNotesFile } from './file-types';
 import { readBoardFile, writeBoardFile, isVisualNotesOwnedFile, ensureDir } from './file-io';
+import { AUDIO_EXTS, isAudioFilePath, isVoiceMemoFilename } from './audio-files';
 
 // ── Extension → subfolder mapping ─────────────────────────────
 
 const IMAGE_EXTS = ['jpg','jpeg','png','gif','webp','svg','bmp','tiff','tif','avif'];
-const AUDIO_EXTS = ['mp3','wav','ogg','flac','aac','m4a','opus','webm'];
 // Kept in step with VIDEO_EXTS in freeform-view-shared.ts, which decides what
 // becomes a video card — a file rendering as video while being filed under
 // Audio would be its own small confusion.
@@ -40,7 +40,10 @@ function uniquePath(app: App, dir: string, base: string, ext: string): string {
 // Move an existing vault file into _Assets/<type>/. Returns the new vault path.
 // If the file is already in the correct folder, returns its current path unchanged.
 export async function sortAssetFile(app: App, file: TFile): Promise<string> {
-  const sub  = assetSubfolder(file.extension);
+  // Older versions moved WebM voice memos into Video. Reuse the recording
+  // where it is so cards already pointing to it keep working.
+  if (file.path.startsWith('_Assets/Video/') && isVoiceMemoFilename(file.name)) return file.path;
+  const sub  = isAudioFilePath(file.path) ? 'Audio' : assetSubfolder(file.extension);
   const dir  = `_Assets/${sub}`;
   const want = `${dir}/${file.name}`;
   if (file.path === want) return file.path;
@@ -48,6 +51,31 @@ export async function sortAssetFile(app: App, file: TFile): Promise<string> {
   const finalPath = uniquePath(app, dir, file.basename, file.extension);
   await app.fileManager.renameFile(file, finalPath);
   return finalPath;
+}
+
+/** Repairs paths and card kinds left by older sidebar drops of voice memos. */
+export function repairVoiceMemoDrops(app: App, board: VisualNotesFile): number {
+  let fixed = 0;
+  const cards = [board.cards, board.archived ?? [],
+    ...board.cards.flatMap(card => card.kind === 'column' ? [card.children] : [])];
+  for (const list of cards) {
+    for (const [index, card] of list.entries()) {
+      if (card.kind === 'audio' && card.source.path.startsWith('_Assets/Audio/')) {
+        const name = card.source.path.split('/').pop() ?? '';
+        const movedPath = `_Assets/Video/${name}`;
+        if (isVoiceMemoFilename(name) && !app.vault.getAbstractFileByPath(card.source.path)
+          && app.vault.getAbstractFileByPath(movedPath) instanceof TFile) {
+          card.source.path = movedPath;
+          fixed++;
+        }
+      } else if (card.kind === 'video' && !card.source.sharedAsset
+        && isVoiceMemoFilename(card.source.path.split('/').pop() ?? '')) {
+        list[index] = { ...card, kind: 'audio' };
+        fixed++;
+      }
+    }
+  }
+  return fixed;
 }
 
 // Write a new binary file (external drop / paste / upload) into _Assets/<type>/.
@@ -165,10 +193,12 @@ export async function saveSharedAsset(
   }
 }
 
-export async function saveNewAsset(app: App, data: ArrayBuffer, filename: string): Promise<string> {
+export async function saveNewAsset(app: App, data: ArrayBuffer, filename: string, assetType?: 'Audio'): Promise<string> {
   const ext      = filename.split('.').pop() ?? 'bin';
   const base     = filename.replace(/\.[^.]+$/, '');
-  const sub      = assetSubfolder(ext);
+  // Audio recorders can produce WebM or MP4 containers. Their known media
+  // type takes precedence over the video default for an ambiguous extension.
+  const sub      = assetType ?? assetSubfolder(ext);
   const dir      = `_Assets/${sub}`;
   await ensureDir(app, dir);
   const finalPath = uniquePath(app, dir, base, ext);

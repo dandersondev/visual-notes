@@ -54,6 +54,29 @@ describe('sortAssetFile', () => {
 });
 
 describe('saveNewAsset', () => {
+  it.each(['webm', 'mp4', 'm4a'])('saves known audio in an %s container under Audio without renaming its extension', async (extension) => {
+    const vault = new FakeVault();
+    const bytes = new Uint8Array([1, 2, 3]).buffer;
+
+    const path = await saveNewAsset(vault.toApp(), bytes, `Voice memo.${extension}`, 'Audio');
+
+    expect(path).toBe(`_Assets/Audio/Voice memo.${extension}`);
+    expect(vault.binaryAt(path)).toEqual(bytes);
+  });
+
+  it('keeps recordings with the same filename without overwriting earlier audio', async () => {
+    const vault = new FakeVault();
+    const first = new Uint8Array([1]).buffer;
+    const second = new Uint8Array([2]).buffer;
+    const firstPath = await saveNewAsset(vault.toApp(), first, 'Voice memo.webm', 'Audio');
+    const secondPath = await saveNewAsset(vault.toApp(), second, 'Voice memo.webm', 'Audio');
+
+    expect(secondPath).not.toBe(firstPath);
+    expect(secondPath).toMatch(/^_Assets\/Audio\/Voice memo-\d+\.webm$/);
+    expect(vault.binaryAt(firstPath)).toEqual(first);
+    expect(vault.binaryAt(secondPath)).toEqual(second);
+  });
+
   it('writes a new binary file into the correct subfolder by extension', async () => {
     const vault = new FakeVault();
     const data = new ArrayBuffer(8);

@@ -4836,6 +4836,34 @@ input.visual-notes-accent-pop-hex {
   font-style: italic;
 }
 
+.visual-notes-voice-memo-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+}
+
+.visual-notes-voice-memo-button {
+  flex-shrink: 0;
+}
+
+.visual-notes-voice-memo-controls.is-recording .visual-notes-voice-memo-button {
+  color: var(--text-on-accent);
+  background: var(--interactive-accent);
+}
+
+.visual-notes-voice-memo-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.visual-notes-voice-memo-status {
+  padding: 6px 12px 10px;
+  font-size: var(--font-smallest);
+  color: var(--text-muted);
+  overflow: auto;
+}
+
 /* ── Video card ─────────────────────────────────────────────── */
 /* Chrome-free, like the image card rather than the audio one: on a moodboard
    the picture is the point, and a filename header would cost ~35px of every
