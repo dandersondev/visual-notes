@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "jose": "^6.2.9",
-    "ws": "^8.18.0"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@types/ws": "^8.18.0"

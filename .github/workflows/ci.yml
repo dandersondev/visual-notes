@@ -29,6 +29,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Report development dependency advisories
+        if: success() || failure()
+        continue-on-error: true
+        run: npm audit
+
       # Runs both typechecks + lint + bundle. The second typecheck
       # (typecheck:upstream) compiles against the REAL installed packages
       # rather than the normalised copies in types/, and is what proves those

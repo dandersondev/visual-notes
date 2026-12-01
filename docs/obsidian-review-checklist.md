@@ -66,10 +66,15 @@ Reference: [official rule implementation](https://github.com/obsidianmd/eslint-p
 ## CSS and release files
 
 - Run `npm run build` and `npm test` after `npm ci`. The build includes normal, upstream, and dependency-free typechecks plus lint. CI repeats these checks.
+- Run `npm audit --omit=dev --audit-level=high` from the repository root. CI and the release workflow block on high or critical findings in production dependencies, including the bundled collaboration server. Review CI's separate full `npm audit` report for development dependencies as well. Obsidian can flag findings that pass the production gate.
 - Check `styles.css` against `test/stylesheet-compat.test.ts`. Earlier reviews flagged `text-indent` and `break-inside`; the test prevents them and `!important` from returning.
 - Keep `manifest.json`, `package.json`, `package-lock.json`, `versions.json`, the Git tag, and the `main.js` build version aligned. Release assets must include `main.js`, `manifest.json`, and `styles.css`.
 - Keep generated `src/starter-templates.ts` committed in sync with `templates-src/`.
 - Before publishing, use **Review branch → Run preview scan** in the [Community directory](https://docs.obsidian.md/community-directory/manage-entry). After publishing, use **Request review** to recheck a corrected release. A source fix in `main` alone does not change an already published tag's score.
+
+## Dependency advisory on 1.5.0
+
+Obsidian reported [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) because the collaboration server workspace's `ws` dependency resolved to `8.21.3` in the root lockfile. The fix raised the dependency's minimum to `8.23.0` and regenerated the lockfile. When updating a dependency, check the resolved version with `npm ls <package> --all` after `npm ci`. A permissive range in a manifest can still lock to an affected version.
 
 ## Attestation errors on 1.4.11
 
