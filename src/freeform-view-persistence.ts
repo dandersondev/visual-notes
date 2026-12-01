@@ -76,6 +76,7 @@ export const persistenceMethods = {
   },
 
   rebuildCards(this: FreeformRenderer): void {
+    this.pruneVoiceMemos();
     this.exitConnectMode();
     this.deselectDrawing();
     // A rebuild is a re-render, not a deselection. Undo and redo come through
@@ -102,8 +103,12 @@ export const persistenceMethods = {
   archiveSelected(this: FreeformRenderer): void {
     const ids = new Set(this.selection.getIds());
     if (ids.size === 0) return;
-    this.pushUndo();
     const toArchive = this.board.cards.filter(c => ids.has(c.id));
+    if (this.hasUnsavedVoiceMemos(toArchive)) {
+      new Notice('Stop and save voice memos before archiving their cards.');
+      return;
+    }
+    this.pushUndo();
     this.board.cards = this.board.cards.filter(c => !ids.has(c.id));
     (this.board.archived ??= []).push(...toArchive);
     // Connections to an archived card can't survive (both ends must be
@@ -142,6 +147,7 @@ export const persistenceMethods = {
   },
 
   scheduleSave(this: FreeformRenderer): void {
+    this.pruneVoiceMemos();
     this.board.viewport = { ...this.vp };
     // Minimap redraw and filter re-scan are real work on a large board (full
     // dot teardown/rebuild, full card rescan) — coalesce bursts of edits
@@ -165,6 +171,7 @@ export const persistenceMethods = {
   // save-queue.ts, and its own tests) — this just keeps the board's
   // viewport current before handing off to it, same as scheduleSave above.
   async saveNow(this: FreeformRenderer): Promise<void> {
+    this.pruneVoiceMemos();
     this.board.viewport = { ...this.vp };
     await this.flushCollaborationSync();
     await this.saveQueue.flush();

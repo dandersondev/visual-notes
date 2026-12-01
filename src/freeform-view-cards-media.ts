@@ -32,11 +32,8 @@ import type { FreeformRenderer } from './freeform-view';
 /**
  * A dropped video's own extension, kept rather than guessed at.
  *
- * handleDroppedAudio picks from a hardcoded list of three, so anything that
- * isn't .mp3 or .ogg is saved as .wav whatever it really was. That is survivable
- * for audio because the player sniffs the content anyway, but it makes the
- * vault untidy, and there is no reason to repeat it here. Falls back to mp4
- * only when the name carries no recognisable video extension at all.
+ * Falls back to mp4 only when the name carries no recognisable video
+ * extension at all.
  */
 function safeVideoFilename(name: string): string {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
@@ -224,10 +221,14 @@ export const cardsMediaMethods = {
   },
 
   renderAudioContent(this: FreeformRenderer, el: HTMLElement, card: AudioCard): void {
+    if (card.voiceMemo && !card.source.path) {
+      this.renderVoiceMemoContent(el, card);
+      return;
+    }
     el.addClass('visual-notes-freeform-audio-card');
     const header = el.createDiv('visual-notes-audio-header');
     const iconEl = header.createDiv('visual-notes-audio-icon');
-    setIcon(iconEl, 'music');
+    setIcon(iconEl, card.voiceMemo ? 'mic' : 'music');
     const name = card.title ?? card.source.path.split('/').pop()?.replace(/\.[^.]+$/, '') ?? 'Audio';
     header.createDiv({ cls: 'visual-notes-audio-title', text: name });
     const vf = this.app.vault.getAbstractFileByPath(card.source.path);
@@ -807,10 +808,10 @@ export const cardsMediaMethods = {
       input.type = 'file'; input.accept = AUDIO_EXTS.map(e => `.${e}`).join(',');
       input.addEventListener('change', () => { void (async () => {
         const file = input.files?.[0]; if (!file) return;
-        const ext = file.name.toLowerCase().endsWith('.mp3') ? 'mp3' : file.name.toLowerCase().endsWith('.ogg') ? 'ogg' : 'wav';
+        const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase() ?? 'wav';
         const base = file.name.replace(/\.[^.]+$/, '');
         let path: string;
-        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`); }
+        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, 'Audio'); }
         catch { new Notice(`Failed to save ${file.name}.`); return; }
         createCard(path);
       })(); });
@@ -951,10 +952,10 @@ export const cardsMediaMethods = {
   },
 
   async handleDroppedAudio(this: FreeformRenderer, file: File, x: number, y: number): Promise<void> {
-    const ext = file.name.toLowerCase().endsWith('.mp3') ? 'mp3' : file.name.toLowerCase().endsWith('.ogg') ? 'ogg' : 'wav';
+    const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase() ?? 'wav';
     const base = file.name.replace(/\.[^.]+$/, '');
     let path: string;
-    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`); }
+    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, 'Audio'); }
     catch { new Notice(`Failed to save ${file.name}.`); return; }
     const card: AudioCard = { id: crypto.randomUUID(), kind: 'audio', x, y, w: AUDIO_DEFAULT_W, h: AUDIO_DEFAULT_H, z: this.nextZ(), source: { type: 'vault', path } };
     this.pushUndo(); this.board.cards.push(card); await this.saveNow();

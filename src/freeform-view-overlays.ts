@@ -845,6 +845,7 @@ export const overlaysMethods = {
     };
     mkOv('Image',     'image',     'image');
     mkOv('Audio',     'music',     'audio');
+    mkOv('Voice memo', 'mic',      'voice-memo');
     mkOv('Video',     'file-video', 'video');
     mkOv('Note Link', 'file-text', 'notelink');
     mkOv('Comment',   'message-square', 'comment');
@@ -1569,6 +1570,7 @@ export const overlaysMethods = {
       { label: 'Group frame',     tool: 'group' },
       { label: 'Image',           tool: 'image' },
       { label: 'Audio',           tool: 'audio' },
+      { label: 'Voice memo',      tool: 'voice-memo' },
       { label: 'Video',           tool: 'video' },
       { label: 'Link / bookmark', tool: 'bookmark' },
       { label: 'Note link',       tool: 'notelink' },

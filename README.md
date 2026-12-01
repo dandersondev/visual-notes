@@ -89,6 +89,7 @@ A generic, lockable container card for freeform grouping of tiles, sticky notes,
 ### Images, Audio & Files
 - Paste images from the clipboard; drag from the file explorer or OS onto the canvas or into a kanban column
 - Add from the vault or upload from disk via the toolbar
+- Add a **Voice memo** from the toolbar's more menu, the canvas context menu, or the `/` picker. Click **Record**, allow microphone access, then click **Stop** to save and play it from the card. Recordings are normal audio files in `_Assets/Audio/` and remain linked in native Obsidian Canvas without the plugin. Recording requires microphone support in your device's Obsidian runtime.
 - Images display at their natural aspect ratio; toggle captions with **⌘ ⇧ C** / **Ctrl ⇧ C**
 - A generic **File card** for PDFs and other vault documents
 - All imported files are automatically sorted into `_Assets/` subfolders (see Asset Management below)

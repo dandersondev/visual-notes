@@ -31,6 +31,7 @@ import { cardsTableMethods } from './freeform-view-cards-table';
 import { cardsKanbanMethods } from './freeform-view-cards-kanban';
 import { cardsColumnMethods } from './freeform-view-cards-column';
 import { cardsMediaMethods } from './freeform-view-cards-media';
+import { cardsVoiceMemoMethods, type VoiceMemoSession } from './freeform-view-cards-voice-memo';
 import { cardsCalendarMethods } from './freeform-view-cards-calendar';
 import { cardsCheckersMethods } from './freeform-view-cards-checkers';
 import { cardsStoryboardMethods } from './freeform-view-cards-storyboard';
@@ -221,6 +222,8 @@ export class FreeformRenderer extends Component {
   vp: Viewport;
   selection = new SelectionManager();
   cardEls = new Map<string, HTMLElement>();
+  voiceMemos = new Map<string, VoiceMemoSession>();
+  voiceMemoClosing = false;
   // Current sort applied to a table card — UI-only, not persisted (resets on reload).
   tableSort = new Map<string, { colId: string; dir: 'asc' | 'desc' }>();
   // Keeps each table's zoom layer laid out at the scroll container's real
@@ -372,6 +375,10 @@ export class FreeformRenderer extends Component {
     public collaborationConfig?: FreeformCollaborationConfig,
   ) {
     super();
+    this.register(() => {
+      for (const session of this.voiceMemos.values()) session.recorder.dispose();
+      this.voiceMemos.clear();
+    });
     this.vp = { ...(board.viewport ?? { x: 0, y: 0, zoom: 1 }) };
     this.saveQueue = new SaveQueue(
       () => this.onSave(this.board),
@@ -502,6 +509,7 @@ export class FreeformRenderer extends Component {
   }
 
   async destroy(): Promise<void> {
+    await this.finishVoiceMemos();
     await this.flushCollaborationSync();
     await this.stopCollaboration();
     this.exitConnectMode();
@@ -904,7 +912,7 @@ export class FreeformRenderer extends Component {
   }
 
   // Live healing for renames/moves that happen while this board is open —
-  // walks every place a nested-board link can live (top-level cards, column
+  // walks file-backed media cards and places a nested-board link can live (top-level cards, column
   // children, kanban items in both board and legacy column cards) and
   // rewrites stale paths, then re-renders so chips pick up the new name.
   onVaultRename(file: TAbstractFile, oldPath: string): void {
@@ -916,9 +924,19 @@ export class FreeformRenderer extends Component {
     const healCard = (c: { nestedBoardPath?: string }, owner: SupportedCard) => {
       if (c.nestedBoardPath === oldPath) { c.nestedBoardPath = file.path; changedCards.add(owner); }
     };
+    const healMedia = (c: Card, owner: SupportedCard) => {
+      if ((c.kind === 'audio' || c.kind === 'video') && c.source.path === oldPath) {
+        c.source.path = file.path;
+        changedCards.add(owner);
+      }
+    };
     for (const c of this.board.cards) {
       healCard(c, c);
-      if (c.kind === 'column') for (const ch of c.children) healCard(ch, c);
+      healMedia(c, c);
+      if (c.kind === 'column') for (const ch of c.children) {
+        healCard(ch, c);
+        healMedia(ch, c);
+      }
       if (c.kind === 'kanban-board') for (const col of c.columns) for (const it of col.items) healCard(it, c);
       if (c.kind === 'kanban-column') for (const it of c.items) healCard(it, c);
       if (c.kind === 'calendar') {
@@ -1554,4 +1572,4 @@ export class FreeformRenderer extends Component {
 
 }
 
-Object.assign(FreeformRenderer.prototype, canvasMethods, cardsBasicMethods, cardsTableMethods, cardsKanbanMethods, cardsColumnMethods, cardsMediaMethods, cardsCalendarMethods, cardsCheckersMethods, cardsStoryboardMethods, overlaysMethods, persistenceMethods, clipboardMethods, collaborationMethods);
+Object.assign(FreeformRenderer.prototype, canvasMethods, cardsBasicMethods, cardsTableMethods, cardsKanbanMethods, cardsColumnMethods, cardsMediaMethods, cardsVoiceMemoMethods, cardsCalendarMethods, cardsCheckersMethods, cardsStoryboardMethods, overlaysMethods, persistenceMethods, clipboardMethods, collaborationMethods);

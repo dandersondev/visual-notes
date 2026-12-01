@@ -16,6 +16,8 @@ import {
   StickyTextScale, STICKY_TEXT_SCALES,
 } from './file-types';
 import { isDarkTheme } from './color-utils';
+import { isAudioFilePath } from './audio-files';
+export { AUDIO_EXTS } from './audio-files';
 
 
 // ── Constants ──────────────────────────────────────────────────
@@ -97,7 +99,6 @@ export const STORYBOARD_MIN_W = 360;
 export const STORYBOARD_MIN_H = 240;
 export const AUDIO_MIN_W         = 200;
 export const AUDIO_MIN_H         = 72;
-export const AUDIO_EXTS          = ['mp3', 'wav'];
 // What becomes a video card on drop. Wider than the set Electron's Chromium
 // can actually decode -- mkv and avi usually cannot be, and mov depends on its
 // codec -- because "videos become video cards" is a rule people can predict,
@@ -510,7 +511,7 @@ export class VaultImagePickerModal extends FuzzySuggestModal<TFile> {
 export class VaultAudioPickerModal extends FuzzySuggestModal<TFile> {
   constructor(app: App, private onChoose: (f: TFile) => void) { super(app); }
   getItems(): TFile[] {
-    return this.app.vault.getFiles().filter(f => AUDIO_EXTS.includes(f.extension.toLowerCase()));
+    return this.app.vault.getFiles().filter(f => isAudioFilePath(f.path));
   }
   getItemText(f: TFile): string { return f.path; }
   onChooseItem(f: TFile): void { this.onChoose(f); }
@@ -519,7 +520,7 @@ export class VaultAudioPickerModal extends FuzzySuggestModal<TFile> {
 export class VaultVideoPickerModal extends FuzzySuggestModal<TFile> {
   constructor(app: App, private onChoose: (f: TFile) => void) { super(app); }
   getItems(): TFile[] {
-    return this.app.vault.getFiles().filter(f => VIDEO_EXTS.includes(f.extension.toLowerCase()));
+    return this.app.vault.getFiles().filter(f => VIDEO_EXTS.includes(f.extension.toLowerCase()) && !isAudioFilePath(f.path));
   }
   getItemText(f: TFile): string { return f.path; }
   onChooseItem(f: TFile): void { this.onChoose(f); }

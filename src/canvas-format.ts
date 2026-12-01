@@ -45,6 +45,7 @@ import {
 } from './file-types';
 import { isGoogleMapsUrl } from './thumbnail-utils';
 import { nearestColorName } from './named-colors';
+import { isAudioFilePath } from './audio-files';
 
 // ── JSON Canvas spec types ───────────────────────────────────────────────
 
@@ -366,6 +367,9 @@ function cardToNodes(card: Card): CanvasNode[] {
 
     case 'audio': {
       const a = card;
+      if (a.voiceMemo && !a.source.path) {
+        return [{ ...base, type: 'text', text: `${a.title || 'Voice memo'}\nNo recording yet.`, vn: stashable(a) }];
+      }
       return [{ ...base, type: 'file', file: a.source.path, vn: stashable(a) }];
     }
 
@@ -774,7 +778,7 @@ function nodeToCard(node: CanvasNode, itemNodes?: CanvasNode[]): Card | null {
         const card: ImageCard = { kind: 'image', id: node.id, ...pos, source: { type: 'vault', path } };
         return card;
       }
-      if (['mp3','wav','ogg','flac','m4a','opus'].includes(ext)) {
+      if (isAudioFilePath(path)) {
         const card: AudioCard = { kind: 'audio', id: node.id, ...pos, source: { type: 'vault', path } };
         return card;
       }

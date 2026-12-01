@@ -1599,7 +1599,7 @@ export const cardsKanbanMethods = {
   },
 
   async handleDroppedAudioToKanban(this: FreeformRenderer, file: File, owner: KanbanItemsOwner, itemsEl: HTMLElement): Promise<void> {
-    const ext = file.name.toLowerCase().endsWith('.mp3') ? 'mp3' : file.name.toLowerCase().endsWith('.ogg') ? 'ogg' : 'wav';
+    const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase() ?? 'wav';
     const base = file.name.replace(/\.[^.]+$/, '');
     let path: string;
     try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`); }
