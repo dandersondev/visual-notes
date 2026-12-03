@@ -33,6 +33,30 @@ function canRecord(renderer: FreeformRenderer): boolean {
   return !renderer.voiceMemoClosing && canPersist(renderer);
 }
 
+export function renderMemoTitle(renderer: FreeformRenderer, header: HTMLElement, card: AudioCard): void {
+  const input = header.createEl('input', {
+    cls: 'visual-notes-memo-title', value: card.title || 'Voice memo',
+    attr: { type: 'text', 'aria-label': 'Voice memo title', placeholder: 'Voice memo' },
+  });
+  input.readOnly = !canPersist(renderer);
+  for (const event of ['pointerdown', 'click', 'dblclick', 'keydown', 'keyup']) {
+    input.addEventListener(event, e => e.stopPropagation());
+  }
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') input.blur();
+  });
+  input.addEventListener('change', () => {
+    const live = findMemo(renderer.board.cards, card.id);
+    if (!live || !canPersist(renderer)) return;
+    const title = input.value.trim() || 'Voice memo';
+    input.value = title;
+    if (title === live.title) return;
+    renderer.pushUndo();
+    live.title = title;
+    renderer.scheduleSave();
+  });
+}
+
 declare module './freeform-view' {
   interface FreeformRenderer {
     addVoiceMemoAt(x: number, y: number): void;
@@ -64,7 +88,7 @@ export const cardsVoiceMemoMethods = {
     el.addClass('visual-notes-freeform-audio-card');
     const header = el.createDiv('visual-notes-audio-header');
     setIcon(header.createDiv('visual-notes-audio-icon'), 'mic');
-    header.createDiv({ cls: 'visual-notes-audio-title', text: card.title || 'Voice memo' });
+    renderMemoTitle(this, header, card);
     const controls = el.createDiv('visual-notes-voice-memo-controls');
     const button = controls.createEl('button', {
       cls: 'visual-notes-voice-memo-button', text: 'Record', attr: { type: 'button' },
@@ -148,10 +172,11 @@ export const cardsVoiceMemoMethods = {
         const live = findMemo(this.board.cards, id);
         if (!live || live.source.path || this.voiceMemos.get(id) !== session || !canPersist(this)) return;
         const filename = `voice-memo-${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomUUID()}.${result.extension}`;
-        const path = await saveNewAsset(this.app, bytes, filename, 'Audio');
+        const path = await saveNewAsset(this.app, bytes, filename, 'Audio', this.assetRoot);
         const current = findMemo(this.board.cards, id);
         if (current && !current.source.path && this.voiceMemos.get(id) === session && canPersist(this)) {
           this.pushUndo();
+          current.durationSeconds = session.recorder.elapsedSeconds;
           current.source = { type: 'vault', path };
           this.voiceMemos.delete(id);
           session.recorder.dispose();

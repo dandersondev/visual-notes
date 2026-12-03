@@ -39,15 +39,21 @@ function uniquePath(app: App, dir: string, base: string, ext: string): string {
 
 // Move an existing vault file into _Assets/<type>/. Returns the new vault path.
 // If the file is already in the correct folder, returns its current path unchanged.
-export async function sortAssetFile(app: App, file: TFile): Promise<string> {
+export async function sortAssetFile(app: App, file: TFile, root = '_Assets'): Promise<string> {
   // Older versions moved WebM voice memos into Video. Reuse the recording
   // where it is so cards already pointing to it keep working.
-  if (file.path.startsWith('_Assets/Video/') && isVoiceMemoFilename(file.name)) return file.path;
+  if (root === '_Assets' && file.path.startsWith('_Assets/Video/') && isVoiceMemoFilename(file.name)) return file.path;
   const sub  = isAudioFilePath(file.path) ? 'Audio' : assetSubfolder(file.extension);
-  const dir  = `_Assets/${sub}`;
+  const dir  = `${root}/${sub}`;
   const want = `${dir}/${file.name}`;
   if (file.path === want) return file.path;
   await ensureDir(app, dir);
+  if (root !== '_Assets' || /\/_assets\//i.test(file.path)) {
+    const bytes = await app.vault.readBinary(file);
+    const finalPath = uniquePath(app, dir, file.basename, file.extension);
+    await app.vault.createBinary(finalPath, bytes);
+    return finalPath;
+  }
   const finalPath = uniquePath(app, dir, file.basename, file.extension);
   await app.fileManager.renameFile(file, finalPath);
   return finalPath;
@@ -193,13 +199,13 @@ export async function saveSharedAsset(
   }
 }
 
-export async function saveNewAsset(app: App, data: ArrayBuffer, filename: string, assetType?: 'Audio'): Promise<string> {
+export async function saveNewAsset(app: App, data: ArrayBuffer, filename: string, assetType?: 'Audio', root = '_Assets'): Promise<string> {
   const ext      = filename.split('.').pop() ?? 'bin';
   const base     = filename.replace(/\.[^.]+$/, '');
   // Audio recorders can produce WebM or MP4 containers. Their known media
   // type takes precedence over the video default for an ambiguous extension.
   const sub      = assetType ?? assetSubfolder(ext);
-  const dir      = `_Assets/${sub}`;
+  const dir      = `${root}/${sub}`;
   await ensureDir(app, dir);
   const finalPath = uniquePath(app, dir, base, ext);
   await app.vault.createBinary(finalPath, data);

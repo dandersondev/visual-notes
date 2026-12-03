@@ -720,7 +720,7 @@ export const canvasMethods = {
             // saved into _Assets/ like every other imported binary.
             const cp = screenToCanvas(e.clientX - rect.left + offsetX, e.clientY - rect.top, this.vp);
             let path: string;
-            try { path = await saveNewAsset(this.app, await f.arrayBuffer(), f.name); }
+            try { path = await saveNewAsset(this.app, await f.arrayBuffer(), f.name, undefined, this.assetRoot); }
             catch { new Notice(`Failed to save ${f.name}.`); continue; }
             const isPdf = path.toLowerCase().endsWith('.pdf');
             const card: FileCard = {
@@ -808,7 +808,7 @@ export const canvasMethods = {
       const rect = this.outer.getBoundingClientRect();
       const cp = screenToCanvas(e.clientX - rect.left, e.clientY - rect.top, this.vp);
       if (IMAGE_EXTS.includes(ext)) {
-        const newPath = await sortAssetFile(this.app, vf);
+        const newPath = await sortAssetFile(this.app, vf, this.assetRoot);
         const newFile = this.app.vault.getAbstractFileByPath(newPath);
         if (!(newFile instanceof TFile)) return false;
         const h = await this.measureImageH(this.app.vault.getResourcePath(newFile));
@@ -821,7 +821,7 @@ export const canvasMethods = {
         this.pushUndo(); this.board.cards.push(card); await this.saveNow();
         this.createCardEl(card); this.selection.select(card.id); this.refreshSelectionVisuals();
       } else if (isAudioFilePath(vf.path)) {
-        const newPath = await sortAssetFile(this.app, vf);
+        const newPath = await sortAssetFile(this.app, vf, this.assetRoot);
         const card: AudioCard = {
           id: crypto.randomUUID(), kind: 'audio',
           x: this.applySnap(cp.x - AUDIO_DEFAULT_W / 2), y: this.applySnap(cp.y - AUDIO_DEFAULT_H / 2),
@@ -834,7 +834,7 @@ export const canvasMethods = {
         // Plays where it lands, rather than becoming an icon you have to
         // open elsewhere — which is what Obsidian's own Canvas does with a
         // dropped video, and what this was missing.
-        const newPath = await sortAssetFile(this.app, vf);
+        const newPath = await sortAssetFile(this.app, vf, this.assetRoot);
         const card: VideoCard = {
           id: crypto.randomUUID(), kind: 'video',
           x: this.applySnap(cp.x - VIDEO_DEFAULT_W / 2), y: this.applySnap(cp.y - VIDEO_DEFAULT_H / 2),
@@ -874,7 +874,7 @@ export const canvasMethods = {
         this.createCardEl(card); this.selection.select(card.id); this.refreshSelectionVisuals();
       } else {
         // Any other vault file (PDF, zip, spreadsheet, …) → generic file card.
-        const newPath = await sortAssetFile(this.app, vf);
+        const newPath = await sortAssetFile(this.app, vf, this.assetRoot);
         const isPdf = ext === 'pdf';
         const card: FileCard = {
           id: crypto.randomUUID(), kind: 'file',

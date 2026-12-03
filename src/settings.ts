@@ -145,7 +145,7 @@ export class VisualNotesSettingsTab extends PluginSettingTab {
           render: (s) => this.buildClipAutoImport(s) },
       ] },
       { type: 'group', heading: 'Assets', items: [
-        { name: 'Auto-sort assets', desc: 'All images, audio, video, and documents imported or linked into a board are automatically moved to _Assets/Images/, _Assets/Audio/, etc. in the vault root. Always on.',
+        { name: 'Auto-sort assets', desc: 'New assets are sorted by file type. To use a project folder, choose "Store new assets beside this board" in the board toolbar menu.',
           render: (s) => this.buildAutoSortAssets(s) },
         { name: 'Auto-relink on board open', desc: 'When a board opens, silently scan for broken file links and fix any that have a unique filename match in the vault.',
           render: (s) => this.buildAutoRelinkOnOpen(s) },
@@ -1148,7 +1148,7 @@ export class VisualNotesSettingsTab extends PluginSettingTab {
   private buildAutoSortAssets(setting: Setting): void {
     setting
       .setName('Auto-sort assets')
-      .setDesc('All images, audio, video, and documents imported or linked into a board are automatically moved to _Assets/Images/, _Assets/Audio/, etc. in the vault root. Always on.')
+      .setDesc('New assets are sorted by file type. To use a project folder, choose "Store new assets beside this board" in the board toolbar menu.')
       .addText(t => { t.inputEl.disabled = true; t.setValue('Enabled'); });
   }
 

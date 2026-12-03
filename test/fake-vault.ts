@@ -124,6 +124,7 @@ export class FakeVault {
         if (this.entries.has(path)) throw new Error(`FakeVault: ${path} already exists`);
         return this.putText(path, content);
       },
+      readBinary: async (file: FakeFile) => this.binaryAt(file.path),
       createBinary: async (path: string, data: ArrayBuffer) => {
         if (this.entries.has(path)) throw new Error(`FakeVault: ${path} already exists`);
         const file = makeFile(path);

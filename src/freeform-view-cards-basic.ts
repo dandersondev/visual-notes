@@ -1381,7 +1381,7 @@ export const cardsBasicMethods = {
       this.createCardEl(card); this.selection.select(card.id); this.refreshSelectionVisuals();
     };
     const fromVault = () => new VaultAnyFilePickerModal(this.app, (f) => { void (async () => {
-      createCard(await sortAssetFile(this.app, f));
+      createCard(await sortAssetFile(this.app, f, this.assetRoot));
     })(); }).open();
     const fromUpload = () => {
       const input = createEl('input');
@@ -1389,7 +1389,7 @@ export const cardsBasicMethods = {
       input.addEventListener('change', () => { void (async () => {
         const file = input.files?.[0]; if (!file) return;
         let path: string;
-        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), file.name); }
+        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), file.name, undefined, this.assetRoot); }
         catch { new Notice(`Failed to save ${file.name}.`); return; }
         createCard(path);
       })(); });

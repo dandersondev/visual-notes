@@ -307,6 +307,7 @@ function applyBoardContent(target: VisualNotesFile, source: VisualNotesFile): vo
   target.cards = source.cards;
   target.connections = source.connections;
   target.drawings = source.drawings;
+  copyOptional(target, source, 'localAssets');
   copyOptional(target, source, 'dotsHidden');
   copyOptional(target, source, 'appearance');
   copyOptional(target, source, 'viewport');

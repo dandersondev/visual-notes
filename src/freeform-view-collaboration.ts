@@ -776,6 +776,7 @@ function applySerializableBoard(target: VisualNotesFile, source: VisualNotesFile
   }
   target.connections = structuredClone(source.connections);
   target.drawings = structuredClone(source.drawings);
+  copyOptional(target, source, 'localAssets');
   copyOptional(target, source, 'dotsHidden');
   copyOptional(target, source, 'appearance');
   copyOptional(target, source, 'archived');

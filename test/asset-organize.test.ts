@@ -3,6 +3,15 @@ import { sortAssetFile, saveNewAsset } from '../src/asset-manager';
 import { FakeVault } from './fake-vault';
 
 describe('sortAssetFile', () => {
+  it('copies an image into the project and preserves its source for other boards', async () => {
+    const vault = new FakeVault();
+    const app = vault.toApp();
+    const original = await app.vault.createBinary('_Assets/Images/cat.png', new Uint8Array([42]).buffer);
+    const path = await sortAssetFile(app, original, 'Projects/Moodboard/_assets');
+    expect(path).toBe('Projects/Moodboard/_assets/Images/cat.png');
+    expect(vault.binaryAt(path)).toEqual(vault.binaryAt('_Assets/Images/cat.png'));
+  });
+
   it('moves a file into _Assets/<Type>/ based on its extension', async () => {
     const vault = new FakeVault();
     const file = vault.putText('Random/Folder/cat.png', 'fake image bytes');

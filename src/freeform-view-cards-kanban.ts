@@ -112,10 +112,10 @@ export const cardsKanbanMethods = {
         const vf = draggable.file;
         const ext = vf.extension.toLowerCase();
         if (IMAGE_EXTS.includes(ext)) {
-          const newPath = await sortAssetFile(this.app, vf);
+          const newPath = await sortAssetFile(this.app, vf, this.assetRoot);
           this.addKanbanImageItem(newPath, owner, itemsEl);
         } else if (AUDIO_EXTS.includes(ext)) {
-          const newPath = await sortAssetFile(this.app, vf);
+          const newPath = await sortAssetFile(this.app, vf, this.assetRoot);
           this.addKanbanAudioItem(newPath, owner, itemsEl);
         }
       }
@@ -1584,7 +1584,7 @@ export const cardsKanbanMethods = {
     const ext = file.type.includes('png') ? 'png' : file.type.includes('gif') ? 'gif' : file.type.includes('webp') ? 'webp' : 'jpg';
     const base = file.name.replace(/\.[^.]+$/, '');
     let path: string;
-    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`); }
+    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, undefined, this.assetRoot); }
     catch { new Notice(`Failed to save ${file.name}.`); return; }
     this.addKanbanImageItem(path, owner, itemsEl);
   },
@@ -1602,7 +1602,7 @@ export const cardsKanbanMethods = {
     const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase() ?? 'wav';
     const base = file.name.replace(/\.[^.]+$/, '');
     let path: string;
-    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`); }
+    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, undefined, this.assetRoot); }
     catch { new Notice(`Failed to save ${file.name}.`); return; }
     this.addKanbanAudioItem(path, owner, itemsEl);
   },

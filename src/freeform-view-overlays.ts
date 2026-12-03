@@ -222,7 +222,7 @@ export const overlaysMethods = {
             ? cropSource.path.split('/').pop()!.replace(/\.[^.]+$/, '')
             : 'image');
           let newPath: string;
-          try { newPath = await saveNewAsset(this.app, await out.blob.arrayBuffer(), `${baseName}-cropped.${out.ext}`); }
+          try { newPath = await saveNewAsset(this.app, await out.blob.arrayBuffer(), `${baseName}-cropped.${out.ext}`, undefined, this.assetRoot); }
           catch { new Notice('Failed to save cropped image.'); return; }
           this.pushUndo();
           card.originalSource = card.originalSource ?? cropSource;
@@ -380,7 +380,7 @@ export const overlaysMethods = {
       menu.addItem(i => i.setTitle('Change file…').setIcon('pencil').onClick(() => {
         new VaultAnyFilePickerModal(this.app, (f) => { void (async () => {
           this.pushUndo();
-          card.path = await sortAssetFile(this.app, f);
+          card.path = await sortAssetFile(this.app, f, this.assetRoot);
           this.renderCardContent(el, card);
           this.scheduleSave();
         })(); }).open();
@@ -859,6 +859,13 @@ export const overlaysMethods = {
     mkOv('Checkers',  'crown',          'checkers');
     mkOv('Storyboard','clapperboard',    'storyboard');
     pop.createDiv('visual-notes-tb-overflow-divider');
+    if (!this.board.unreadable && (this.collaborationSession?.getState().role ?? this.collaborationState?.role) !== 'viewer') {
+      mkItem(this.board.localAssets ? 'Use vault-wide assets' : 'Store new assets beside this board', 'folder', () => {
+        this.pushUndo();
+        this.board.localAssets = !this.board.localAssets;
+        this.scheduleSave();
+      });
+    }
     mkItem('Save as template…', 'save', () => promptSaveBoardAsTemplate(this.app, this.file));
 
     // Position the overflow relative to the anchor based on toolbar side

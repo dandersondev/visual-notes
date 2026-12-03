@@ -10,6 +10,6 @@ export function isAudioFilePath(path: string): boolean {
   const name = path.split('/').pop() ?? '';
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   return AUDIO_EXTS.includes(ext)
-    || (path.startsWith('_Assets/Audio/') && (ext === 'webm' || ext === 'mp4'))
+    || (/(?:^|\/)_assets\/Audio\//i.test(path) && (ext === 'webm' || ext === 'mp4'))
     || isVoiceMemoFilename(name);
 }

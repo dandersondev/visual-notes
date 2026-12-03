@@ -4823,6 +4823,12 @@ input.visual-notes-accent-pop-hex {
   white-space: nowrap;
 }
 
+.visual-notes-audio-header input.visual-notes-memo-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+}
+
 .visual-notes-audio-player {
   width: 100%;
   padding: 0 10px 10px;

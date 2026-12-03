@@ -4,6 +4,7 @@ export interface VisualNotesFile {
   version: 2 | 3;
   layout: 'grid' | 'freeform';
   dotsHidden?: boolean;
+  localAssets?: boolean;
   // Legacy: a board could once pin its own light/dark surface independently of
   // Obsidian's theme, set by a toggle on the canvas. The toggle was removed —
   // having two separate places to change appearance confused people more than
@@ -415,6 +416,7 @@ export interface AudioCard extends BaseCard {
   // A memo starts with an empty path; recording fills it with a normal vault
   // audio file. Live microphone/recorder state never belongs in board data.
   voiceMemo?: boolean;
+  durationSeconds?: number;
 }
 
 // A vault video played in place on the canvas, rather than an icon you have to

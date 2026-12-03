@@ -108,6 +108,9 @@ describe('voice memo cards', () => {
     const { renderer, container, board, vault, saved } = setup();
     renderer.addVoiceMemoAt(40, 60);
     expect(memo(board)).toMatchObject({ x: 40, y: 60, voiceMemo: true, source: { type: 'vault', path: '' } });
+    const title = container.querySelector<HTMLInputElement>('.visual-notes-memo-title')!;
+    title.value = 'Lighting idea';
+    title.dispatchEvent(new Event('change'));
     expect(getUserMedia).not.toHaveBeenCalled();
     button(container).click();
     await vi.waitFor(() => expect(button(container).textContent).toMatch(/stop/i));
@@ -125,9 +128,26 @@ describe('voice memo cards', () => {
     const canvas = visualNotesToCanvas(board);
     expect(canvas.nodes[0]).toMatchObject({ type: 'file', file: path });
     const reloaded = setup(canvasToVisualNotes(JSON.parse(JSON.stringify(canvas))).cards, vault);
+    expect(memo(reloaded.board).title).toBe('Lighting idea');
+    expect(memo(reloaded.board).durationSeconds).toBeTypeOf('number');
+    expect(reloaded.container.querySelector('.visual-notes-voice-memo-time')?.textContent).toMatch(/^\d+:\d\d$/);
     expect(reloaded.container.querySelector('audio')?.getAttribute('src')).toBe(`fake-resource://${path}`);
     expect(reloaded.container.querySelector('.visual-notes-voice-memo-button')).toBeNull();
     expect(getUserMedia).toHaveBeenCalledOnce();
+  });
+
+  it('records beside a project board when its toolbar option is enabled', async () => {
+    const { renderer, container, board } = setup();
+    renderer.file = { ...renderer.file, path: 'Project/Board.canvas', parent: { path: 'Project' } } as TFile;
+    container.querySelector<HTMLElement>('.visual-notes-tb-overflow-btn')!.click();
+    const option = Array.from(container.querySelectorAll<HTMLElement>('.visual-notes-tb-overflow-item'))
+      .find(item => item.textContent === 'Store new assets beside this board');
+    expect(option).toBeDefined();
+    option!.click();
+    expect(canvasToVisualNotes(visualNotesToCanvas(board)).localAssets).toBe(true);
+    await begin(renderer, container);
+    button(container).click();
+    await vi.waitFor(() => expect(memo(board).source.path).toMatch(/^Project\/_assets\/Audio\//));
   });
 
   it('releases late microphone permission when the card was deleted', async () => {

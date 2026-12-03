@@ -122,7 +122,7 @@ export interface CanvasEdge {
 // Visual Notes' file-level metadata (viewport, layout mode, dotsHidden).
 // Root-level extra keys are spec-legal the same way node/edge extras are.
 export interface BoardMeta {
-  version: number; layout: 'grid' | 'freeform'; dotsHidden?: boolean;
+  version: number; layout: 'grid' | 'freeform'; dotsHidden?: boolean; localAssets?: boolean;
   appearance?: 'light' | 'dark';
   viewport?: { x: number; y: number; zoom: number }; drawings?: DrawingStroke[];
   // Connections with a free (non-card) end at either side — the JSON
@@ -299,6 +299,7 @@ export function visualNotesToCanvas(board: VisualNotesFile): CanvasData {
       ...board.canvasExtras?.meta,
       version: VN_FORMAT_VERSION,
       layout: board.layout,
+      localAssets: board.localAssets,
       dotsHidden: board.dotsHidden,
       appearance: board.appearance,
       viewport: board.viewport,
@@ -726,6 +727,7 @@ export function canvasToVisualNotes(data: CanvasData): VisualNotesFile {
   const board: VisualNotesFile = {
     version: 3,
     layout: meta?.layout ?? 'freeform',
+    localAssets: meta?.localAssets,
     dotsHidden: meta?.dotsHidden,
     appearance: meta?.appearance,
     viewport: meta?.viewport,

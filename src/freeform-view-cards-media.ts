@@ -12,6 +12,7 @@ import {
   isGoogleMapsUrl, isGoogleMapsShortLink, googleMapsEmbedSrc,
 } from './thumbnail-utils';
 import { TextFormatToolbar } from './text-format-toolbar';
+import { renderMemoTitle } from './freeform-view-cards-voice-memo';
 import { snap } from './canvas/snap';
 import { hasTransparentPixels } from './image-transparency';
 import { sortAssetFile, saveNewAsset, sharedAssetVaultPath } from './asset-manager';
@@ -230,11 +231,20 @@ export const cardsMediaMethods = {
     const iconEl = header.createDiv('visual-notes-audio-icon');
     setIcon(iconEl, card.voiceMemo ? 'mic' : 'music');
     const name = card.title ?? card.source.path.split('/').pop()?.replace(/\.[^.]+$/, '') ?? 'Audio';
-    header.createDiv({ cls: 'visual-notes-audio-title', text: name });
+    if (card.voiceMemo) renderMemoTitle(this, header, card);
+    else header.createDiv({ cls: 'visual-notes-audio-title', text: name });
+    const duration = card.voiceMemo ? header.createSpan({ cls: 'visual-notes-voice-memo-time' }) : null;
+    if (duration && card.durationSeconds !== undefined) duration.setText(formatVideoTime(card.durationSeconds));
     const vf = this.app.vault.getAbstractFileByPath(card.source.path);
     if (vf instanceof TFile) {
       const audio = el.createEl('audio');
       audio.src = this.app.vault.getResourcePath(vf);
+      if (duration && card.durationSeconds === undefined) {
+        audio.preload = 'metadata';
+        audio.addEventListener('durationchange', () => {
+          if (Number.isFinite(audio.duration)) duration.setText(formatVideoTime(audio.duration));
+        });
+      }
       audio.controls = true;
       audio.addClass('visual-notes-audio-player');
       audio.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -758,7 +768,7 @@ export const cardsMediaMethods = {
       this.createCardEl(card); this.selection.select(card.id); this.refreshSelectionVisuals();
     };
     const fromVault = () => new VaultImagePickerModal(this.app, (f) => { void (async () => {
-      const newPath = await sortAssetFile(this.app, f);
+      const newPath = await sortAssetFile(this.app, f, this.assetRoot);
       const newFile = this.app.vault.getAbstractFileByPath(newPath);
       if (!(newFile instanceof TFile)) return;
       const h = await this.measureImageH(this.app.vault.getResourcePath(newFile));
@@ -772,7 +782,7 @@ export const cardsMediaMethods = {
         const ext = file.type.includes('png') ? 'png' : file.type.includes('gif') ? 'gif' : file.type.includes('webp') ? 'webp' : 'jpg';
         const base = file.name.replace(/\.[^.]+$/, '');
         let path: string;
-        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`); }
+        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, undefined, this.assetRoot); }
         catch { new Notice(`Failed to save ${file.name}.`); return; }
         const h = await this.measureImageH(file);
         createCard({ type: 'vault', path }, h);
@@ -800,7 +810,7 @@ export const cardsMediaMethods = {
       this.createCardEl(card); this.selection.select(card.id); this.refreshSelectionVisuals();
     };
     const fromVault = () => new VaultAudioPickerModal(this.app, (f) => { void (async () => {
-      const newPath = await sortAssetFile(this.app, f);
+      const newPath = await sortAssetFile(this.app, f, this.assetRoot);
       createCard(newPath);
     })(); }).open();
     const fromUpload = () => {
@@ -811,7 +821,7 @@ export const cardsMediaMethods = {
         const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase() ?? 'wav';
         const base = file.name.replace(/\.[^.]+$/, '');
         let path: string;
-        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, 'Audio'); }
+        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, 'Audio', this.assetRoot); }
         catch { new Notice(`Failed to save ${file.name}.`); return; }
         createCard(path);
       })(); });
@@ -829,7 +839,7 @@ export const cardsMediaMethods = {
       this.createCardEl(card); this.selection.select(card.id); this.refreshSelectionVisuals();
     };
     const fromVault = () => new VaultVideoPickerModal(this.app, (f) => { void (async () => {
-      const newPath = await sortAssetFile(this.app, f);
+      const newPath = await sortAssetFile(this.app, f, this.assetRoot);
       createCard(newPath);
     })(); }).open();
     const fromUpload = () => {
@@ -838,7 +848,7 @@ export const cardsMediaMethods = {
       input.addEventListener('change', () => { void (async () => {
         const file = input.files?.[0]; if (!file) return;
         let path: string;
-        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), safeVideoFilename(file.name)); }
+        try { path = await saveNewAsset(this.app, await file.arrayBuffer(), safeVideoFilename(file.name), undefined, this.assetRoot); }
         catch { new Notice(`Failed to save ${file.name}.`); return; }
         createCard(path);
       })(); });
@@ -849,7 +859,7 @@ export const cardsMediaMethods = {
 
   async handleDroppedVideo(this: FreeformRenderer, file: File, x: number, y: number): Promise<void> {
     let path: string;
-    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), safeVideoFilename(file.name)); }
+    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), safeVideoFilename(file.name), undefined, this.assetRoot); }
     catch { new Notice(`Failed to save ${file.name}.`); return; }
     const card: VideoCard = { id: crypto.randomUUID(), kind: 'video', x, y, w: VIDEO_DEFAULT_W, h: VIDEO_DEFAULT_H, z: this.nextZ(), source: { type: 'vault', path } };
     this.pushUndo(); this.board.cards.push(card); await this.saveNow();
@@ -915,7 +925,7 @@ export const cardsMediaMethods = {
     const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const filename = `Pasted Image ${ts}.${ext}`;
     let path: string;
-    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), filename); }
+    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), filename, undefined, this.assetRoot); }
     catch { new Notice('Failed to save pasted image.'); return; }
     const pastedFile = this.app.vault.getAbstractFileByPath(path);
     if (!(pastedFile instanceof TFile)) return;
@@ -930,7 +940,7 @@ export const cardsMediaMethods = {
     const ext = file.type.includes('png') ? 'png' : file.type.includes('gif') ? 'gif' : file.type.includes('webp') ? 'webp' : 'jpg';
     const base = file.name.replace(/\.[^.]+$/, '');
     let path: string;
-    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`); }
+    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, undefined, this.assetRoot); }
     catch { new Notice(`Failed to save ${file.name}.`); return; }
     const h = await this.measureImageH(file);
     const card: ImageCard = { id: crypto.randomUUID(), kind: 'image', x, y, w: IMAGE_DEFAULT_W, h, z: this.nextZ(), source: { type: 'vault', path }, captionHidden: true };
@@ -955,7 +965,7 @@ export const cardsMediaMethods = {
     const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase() ?? 'wav';
     const base = file.name.replace(/\.[^.]+$/, '');
     let path: string;
-    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, 'Audio'); }
+    try { path = await saveNewAsset(this.app, await file.arrayBuffer(), `${base}.${ext}`, 'Audio', this.assetRoot); }
     catch { new Notice(`Failed to save ${file.name}.`); return; }
     const card: AudioCard = { id: crypto.randomUUID(), kind: 'audio', x, y, w: AUDIO_DEFAULT_W, h: AUDIO_DEFAULT_H, z: this.nextZ(), source: { type: 'vault', path } };
     this.pushUndo(); this.board.cards.push(card); await this.saveNow();

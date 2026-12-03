@@ -350,6 +350,12 @@ export class FreeformRenderer extends Component {
   longPressStartY = 0;
   longPressTarget: HTMLElement | null = null;
 
+  get assetRoot(): string {
+    const folder = this.file.parent?.path;
+    if (!this.board.localAssets || !folder || folder === '/') return '_Assets';
+    return `${folder}/_assets`;
+  }
+
   constructor(
     public app: App,
     public container: HTMLElement,
