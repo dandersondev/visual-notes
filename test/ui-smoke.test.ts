@@ -228,6 +228,42 @@ describe('UI smoke: resize a card', () => {
 });
 
 describe('UI smoke: connect two cards', () => {
+  it('connects a checklist row to a sibling column child and follows extraction', async () => {
+    // jsdom omits CSS.escape. The fixture uses only identifier-safe IDs.
+    vi.stubGlobal('CSS', { escape: (id: string) => id });
+    const column: ColumnCard = { kind: 'column', id: 'tray', children: [
+      { kind: 'checklist', id: 'tasks', color: '#fff', items: [{ id: 'task', text: 'Research', done: false }] },
+      { kind: 'sticky', id: 'script', text: 'Script', color: '#fff' },
+    ] };
+    const { renderer, board, container } = setup([column]);
+    const task = container.querySelector<HTMLElement>('[data-endpoint-id="task"]')!;
+    const script = container.querySelector<HTMLElement>('[data-endpoint-id="script"]')!;
+    vi.spyOn(task, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 40, 120, 20));
+    vi.spyOn(script, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 150, 160, 80));
+    const hit = vi.spyOn(document, 'elementsFromPoint').mockReturnValue([script, renderer.cardEls.get('tray')!]);
+    const pin = task.querySelector<HTMLElement>('.visual-notes-connection-handle-e')!;
+    pin.dispatchEvent(pointer('pointerdown', 140, 50));
+    pin.dispatchEvent(pointer('pointerup', 100, 180));
+    hit.mockRestore();
+    expect(board.connections).toHaveLength(1);
+    const [edge] = board.connections;
+    expect(edge).toMatchObject({ fromCardId: 'task', toCardId: 'script' });
+    expect(renderer.connectionHitPaths.get(edge.id)?.getAttribute('d')).toMatch(/^M 140 50 /);
+    expect(renderer.connectionPaths.get(edge.id)?.parentNode).toBe(renderer.hitSvgEl);
+    expect(canvasToVisualNotes(visualNotesToCanvas(board)).connections).toEqual([edge]);
+
+    const menu = new Menu();
+    vi.spyOn(renderer, 'newMenu').mockReturnValue(menu);
+    script.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const commands = menu.items as unknown as { title: string; __trigger(): void }[];
+    commands.find(command => command.title === 'Extract to canvas')!.__trigger();
+    expect(column.children.map(child => child.id)).toEqual(['tasks']);
+    expect(board.cards.map(card => card.id)).toContain('script');
+    expect(canvasToVisualNotes(visualNotesToCanvas(board)).connections).toEqual([edge]);
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    vi.unstubAllGlobals();
+  });
+
   it('dragging from one card\'s connection handle onto another creates a connection', () => {
     const a: StickyCard = { id: 'a', kind: 'sticky', x: 0, y: 0, w: 200, h: 120, text: 'A', color: '#fff' };
     const b: StickyCard = { id: 'b', kind: 'sticky', x: 400, y: 0, w: 200, h: 120, text: 'B', color: '#fff' };

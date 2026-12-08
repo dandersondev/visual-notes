@@ -1,3 +1,4 @@
+import { endpointIds, remapNestedEndpoints } from './connection-endpoints';
 // ── JSON Canvas interop ──────────────────────────────────────────────────
 //
 // Obsidian's native Canvas files are plain JSON conforming to the open
@@ -281,9 +282,10 @@ export function visualNotesToCanvas(board: VisualNotesFile): CanvasData {
     nodes.push(...cardToNodes(card));
   }
 
+  const nativeIds = new Set(board.cards.map(card => card.id));
   const freeLines: Connection[] = [];
   for (const conn of board.connections) {
-    if (conn.fromCardId && conn.toCardId) edges.push(connectionToEdge(conn));
+    if (conn.fromCardId && nativeIds.has(conn.fromCardId) && conn.toCardId && nativeIds.has(conn.toCardId)) edges.push(connectionToEdge(conn));
     else freeLines.push(conn);
   }
 
@@ -718,9 +720,16 @@ export function canvasToVisualNotes(data: CanvasData): VisualNotesFile {
   // visualNotesToCanvas) rather than as edges — merge them back in. Drop any
   // whose surviving end no longer references a real card (the card was
   // deleted by something that doesn't know about freeLines).
+  // Older duplicates could share row or child IDs across containers.
+  const seen = new Set(cardIds);
+  for (const card of cards) remapNestedEndpoints(card, item => {
+    if (seen.has(item.id)) item.id = crypto.randomUUID();
+    seen.add(item.id);
+  });
+  const endpoints = endpointIds(cards);
   for (const line of meta?.freeLines ?? []) {
-    if (line.fromCardId && !cardIds.has(line.fromCardId)) continue;
-    if (line.toCardId && !cardIds.has(line.toCardId)) continue;
+    if (line.fromCardId && !endpoints.has(line.fromCardId)) continue;
+    if (line.toCardId && !endpoints.has(line.toCardId)) continue;
     connections.push(line);
   }
 

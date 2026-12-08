@@ -438,6 +438,7 @@ export const cardsBasicMethods = {
   appendChecklistItem(this: FreeformRenderer, listEl: HTMLElement, card: ChecklistCard, item: ChecklistItem): HTMLElement {
     const row = listEl.createDiv('visual-notes-checklist-item');
     row.dataset.id = item.id;
+    this.addItemConnectionHandles(row, item.id);
     if (item.done) row.addClass('is-done');
     if (item.isHeader) row.addClass('is-header');
     if (item.parentId) row.addClass('is-child');

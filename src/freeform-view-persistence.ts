@@ -1,3 +1,4 @@
+import { endpointIds } from './connection-endpoints';
 import {
   Notice,
 } from 'obsidian';
@@ -148,6 +149,15 @@ export const persistenceMethods = {
 
   scheduleSave(this: FreeformRenderer): void {
     this.pruneVoiceMemos();
+    if (this.board.connections.length) {
+      const ids = endpointIds(this.board.cards);
+      this.board.connections = this.board.connections.filter(conn => {
+        if ((!conn.fromCardId || ids.has(conn.fromCardId)) && (!conn.toCardId || ids.has(conn.toCardId))) return true;
+        this.removeSingleConnection(conn.id);
+        return false;
+      });
+      this.scheduleCullingRefresh();
+    }
     this.board.viewport = { ...this.vp };
     // Minimap redraw and filter re-scan are real work on a large board (full
     // dot teardown/rebuild, full card rescan) — coalesce bursts of edits

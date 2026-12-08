@@ -1,3 +1,4 @@
+import { endpointIds } from './connection-endpoints';
 // Copy/cut/paste of card groups, and the group-template menus built on top
 // of the same machinery.
 //
@@ -73,8 +74,9 @@ export const clipboardMethods = {
     // cards in board order, which is what the z-order restack below and the
     // group frames' behind-their-contents layering both rely on.
     const cards = this.board.cards.filter(c => ids.has(c.id));
+    const endpoints = endpointIds(cards);
     const connections = this.board.connections.filter(c =>
-      !!c.fromCardId && !!c.toCardId && ids.has(c.fromCardId) && ids.has(c.toCardId));
+      !!c.fromCardId && !!c.toCardId && endpoints.has(c.fromCardId) && endpoints.has(c.toCardId));
     const drawings = this.board.drawings.filter(s => this.selectedDrawingIds.has(s.groupId));
 
     if (!cards.length && !drawings.length) return null;

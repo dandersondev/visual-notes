@@ -728,7 +728,7 @@ export const cardsKanbanMethods = {
     // was never deliberately set — reset it back to unset rather than
     // force a color onto an item that didn't have one.
     const fallbackColor = resolveDefaultStickyColor(this.defaultStickyColor, this.boardIsDark());
-    const item: KanbanItem = { id: crypto.randomUUID(), text: '', color: card.color === fallbackColor ? undefined : card.color };
+    const item: KanbanItem = { id: card.id, text: '', color: card.color === fallbackColor ? undefined : card.color };
     const textParts: string[] = [];
     const tags: string[] = [];
 
@@ -774,7 +774,7 @@ export const cardsKanbanMethods = {
     const cp = screenToCanvas(rect.right - outerRect.left + 24, rect.top - outerRect.top, this.vp);
 
     const card: StickyCard = {
-      id: crypto.randomUUID(), kind: 'sticky',
+      id: item.id, kind: 'sticky',
       x: this.applySnap(cp.x), y: this.applySnap(cp.y), w: STICKY_DEFAULT_W, z: this.nextZ(),
       text: this.kanbanItemToStickyText(item),
       color: item.color ?? resolveDefaultStickyColor(this.defaultStickyColor, this.boardIsDark()),
@@ -788,6 +788,7 @@ export const cardsKanbanMethods = {
   appendKanbanItem(this: FreeformRenderer, itemsEl: HTMLElement, owner: KanbanItemsOwner, item: KanbanItem): void {
     const itemEl = itemsEl.createDiv('visual-notes-kanban-item');
     itemEl.dataset.itemId = item.id;
+    this.addItemConnectionHandles(itemEl, item.id);
     // Set directly on the item (not a container ancestor) so the drag ghost
     // — a clone of this exact element — carries the same sizing without
     // needing its old parent context.
@@ -1530,14 +1531,14 @@ export const cardsKanbanMethods = {
             if (idx !== -1) { const items = sourceOwner.getItems().slice(); items.splice(idx, 1); sourceOwner.setItems(items); }
             sourceOwner.rebuild();
             if (item.imagePath) {
-              const c: ImageCard = { id: crypto.randomUUID(), kind: 'image',
+              const c: ImageCard = { id: item.id, kind: 'image',
                 x: this.applySnap(cp.x - IMAGE_DEFAULT_W / 2), y: this.applySnap(cp.y - IMAGE_DEFAULT_H / 2),
                 w: IMAGE_DEFAULT_W, h: IMAGE_DEFAULT_H, z: this.nextZ(),
                 source: { type: 'vault', path: item.imagePath } };
               this.board.cards.push(c); this.createCardEl(c);
               this.selection.select(c.id); this.refreshSelectionVisuals();
             } else if (item.audioPath) {
-              const c: AudioCard = { id: crypto.randomUUID(), kind: 'audio',
+              const c: AudioCard = { id: item.id, kind: 'audio',
                 x: this.applySnap(cp.x - AUDIO_DEFAULT_W / 2), y: this.applySnap(cp.y - AUDIO_DEFAULT_H / 2),
                 w: AUDIO_DEFAULT_W, h: AUDIO_DEFAULT_H, z: this.nextZ(),
                 source: { type: 'vault', path: item.audioPath } };

@@ -1,3 +1,4 @@
+import { remapNestedEndpoints } from './connection-endpoints';
 import { App, Notice, TFile, TFolder } from 'obsidian';
 import { VisualNotesFile } from './file-types';
 import { CanvasData, visualNotesToCanvas, canvasToVisualNotes, isVisualNotesCanvas, hasLostRootMetadata } from './canvas-format';
@@ -542,9 +543,7 @@ export function withFreshIds(board: VisualNotesFile): VisualNotesFile {
   };
   const remapCard = (card: VisualNotesFile['cards'][number]) => {
     remapChild(card);
-    if (card.kind === 'column') for (const ch of card.children) remapChild(ch);
-    if (card.kind === 'kanban-board') for (const col of card.columns) for (const it of col.items) remapChild(it);
-    if (card.kind === 'kanban-column') for (const it of card.items) remapChild(it);
+    remapNestedEndpoints(card, remapChild);
   };
 
   for (const card of clone.cards) remapCard(card);

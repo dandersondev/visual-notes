@@ -97,7 +97,8 @@ export interface ConnectionAnchor {
 
 export interface Connection {
   id: string;
-  // A connection normally anchors to a card at each end (fromCardId/
+  // Each ID identifies a card, column child, checklist row or Kanban item.
+  // A connection normally anchors to an element at each end (fromCardId/
   // toCardId), following it as it moves. Either end can instead be a free
   // point in canvas space (fromPoint/toPoint) — set when the matching
   // *CardId is unset — for a line dropped straight onto the canvas rather

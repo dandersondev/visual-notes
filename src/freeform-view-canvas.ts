@@ -1,3 +1,4 @@
+import { nestedEndpoints, remapNestedEndpoints } from './connection-endpoints';
 import {
   TFile, TFolder, Notice, setIcon,
 } from 'obsidian';
@@ -133,6 +134,7 @@ declare module './freeform-view' {
     hidePenColorPicker(): void;
     togglePenOptionsPanel(anchor: HTMLElement): void;
     refreshAllConnections(): void;
+    connectionLayer(conn: Connection): SVGSVGElement;
     renderSingleConnection(conn: Connection): void;
     removeSingleConnection(id: string): void;
     visibleCanvasBounds(): { x: number; y: number; w: number; h: number };
@@ -145,6 +147,7 @@ declare module './freeform-view' {
         ori?: 'horizontal-first' | 'vertical-first';
       } | null;
     buildVisibleConnectionPath(conn: Connection): string | null;
+    endpointElement(id: string): HTMLElement | null;
     getCardRect(cardId: string): { x: number; y: number; w: number; h: number } | null;
     getConnEndpointRect(
         cardId: string | undefined, point: { x: number; y: number } | undefined,
@@ -156,15 +159,16 @@ declare module './freeform-view' {
     enterConnectMode(): void;
     exitConnectMode(): void;
     toggleConnectMode(): void;
+    addConnectionPin(el: HTMLElement, id: string, anchor: Anchor): void;
+    addItemConnectionHandles(el: HTMLElement, id: string): void;
     addConnectionHandles(el: HTMLElement, card: SupportedCard): void;
     refreshConnectionHandles(el: HTMLElement, card: SupportedCard): void;
     anchorAtPoint(clientX: number, clientY: number): { cardId: string; anchor: Anchor } | null;
     pinElementAt(clientX: number, clientY: number): HTMLElement | null;
     startHandleDrag(
         e: PointerEvent, handleEl: HTMLElement,
-        card: SupportedCard, anchor: Anchor
+        cardId: string, anchor: Anchor
       ): void;
-    getEdgeMidpoint(card: Card, side: 'n' | 's' | 'e' | 'w'): { x: number; y: number };
     updateGhostPath(sx: number, sy: number, tx: number, ty: number): void;
     removeGhostPath(): void;
     startConnectSourceGhost(sourceId: string): void;
@@ -484,7 +488,7 @@ export const canvasMethods = {
       }
       if (this.connectMode) {
         if (this.connectSourceId) {
-          this.cardEls.get(this.connectSourceId)?.removeClass('is-connect-source');
+          this.endpointElement(this.connectSourceId)?.removeClass('is-connect-source');
           this.connectSourceId = null;
           this.stopConnectSourceGhost();
           return;
@@ -1096,6 +1100,31 @@ export const canvasMethods = {
   // delegation covers new DOM automatically) — see the many now-removed
   // "renderCardContent(...); bindCardEvents(...)" call-site pairs.
   bindDelegatedCardEvents(this: FreeformRenderer): void {
+    this.inner.addEventListener('scroll', () => this.scheduleCullingRefresh(), true);
+    this.inner.addEventListener('animationend', () => this.scheduleCullingRefresh());
+    this.inner.addEventListener('load', () => this.scheduleCullingRefresh(), true);
+    this.inner.addEventListener('input', () => this.scheduleCullingRefresh());
+    // Rows also handle pointerdown for editing and reordering. In Line mode
+    // resolve the innermost endpoint before those handlers consume the event.
+    this.inner.addEventListener('pointerdown', e => {
+      if (!this.connectMode || e.button !== 0) return;
+      const target = e.target as HTMLElement;
+      if (target.closest('.visual-notes-connection-handle')) return;
+      const el = target.closest<HTMLElement>('[data-endpoint-id]');
+      const id = el?.dataset.endpointId;
+      if (!el || !id) return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (!this.connectSourceId) {
+        this.connectSourceId = id;
+        el.addClass('is-connect-source');
+        this.startConnectSourceGhost(id);
+      } else if (this.connectSourceId !== id) {
+        const from = this.connectSourceId;
+        this.exitConnectMode();
+        this.finishConnection(from, id);
+      }
+    }, true);
     this.inner.addEventListener('pointerdown', (e) => {
       const target = e.target as HTMLElement;
 
@@ -1142,20 +1171,6 @@ export const canvasMethods = {
       // on in onUp, once it's known whether this turned into a drag.
       const onYouTubeOverlay = !!target.closest('.visual-notes-bookmark-youtube-overlay');
 
-
-      if (this.connectMode) {
-        e.stopPropagation(); e.preventDefault();
-        if (!this.connectSourceId) {
-          this.connectSourceId = card.id;
-          el.addClass('is-connect-source');
-          this.startConnectSourceGhost(card.id);
-        } else if (this.connectSourceId !== card.id) {
-          const fromId = this.connectSourceId;
-          this.exitConnectMode();
-          this.finishConnection(fromId, card.id);
-        }
-        return;
-      }
 
       // Skip preventDefault anywhere in a kanban/column header or board
       // titlebar — not just the title text itself — so a double-click
@@ -1541,8 +1556,8 @@ export const canvasMethods = {
           } else if (card.source.type === 'vault') {
             const path = card.source.path;
             item = card.kind === 'image'
-              ? { id: crypto.randomUUID(), text: '', imagePath: path }
-              : { id: crypto.randomUUID(), text: '', audioPath: path };
+              ? { id: card.id, text: '', imagePath: path }
+              : { id: card.id, text: '', audioPath: path };
           }
           if (owner && bestItemsEl && item) {
             owner.setItems([...owner.getItems(), item]);
@@ -1986,8 +2001,9 @@ export const canvasMethods = {
     for (const id of ids) {
       const orig = this.board.cards.find(c => c.id === id); if (!orig) continue;
       const copy = { ...JSON.parse(JSON.stringify(orig)), id: crypto.randomUUID(), x: snap((orig.x ?? 0) + 20), y: snap((orig.y ?? 0) + 20), z: maxZ + zOff++ } as SupportedCard;
+      remapNestedEndpoints(copy, item => { item.id = crypto.randomUUID(); });
       if (copy.kind === 'kanban-column') {
-        copy.items = copy.items.map(item => ({ ...item, id: crypto.randomUUID(), done: false }));
+        copy.items = copy.items.map(item => ({ ...item, done: false }));
       }
       this.board.cards.push(copy); this.createCardEl(copy); this.selection.add(copy.id);
     }
@@ -3271,8 +3287,20 @@ export const canvasMethods = {
       const visible = this.isConnectionVisible(conn, view);
       const rendered = this.connectionPaths.has(conn.id);
       if (visible && !rendered) this.renderSingleConnection(conn);
+      else if (visible && rendered && (this.connectionLayer(conn) === this.hitSvgEl ||
+          this.connectionPaths.get(conn.id)?.parentNode === this.hitSvgEl)) {
+        const path = this.buildConnectionPath(conn);
+        if (!path) this.removeSingleConnection(conn.id);
+        else if (this.connectionHitPaths.get(conn.id)?.getAttribute('d') !== path ||
+            this.connectionPaths.get(conn.id)?.parentNode !== this.connectionLayer(conn)) this.rerenderConnection(conn);
+      }
       else if (!visible && rendered) this.removeSingleConnection(conn.id);
     }
+  },
+
+  connectionLayer(this: FreeformRenderer, conn: Connection): SVGSVGElement {
+    return (conn.fromCardId && !this.cardEls.has(conn.fromCardId)) ||
+      (conn.toCardId && !this.cardEls.has(conn.toCardId)) ? this.hitSvgEl : this.svgEl;
   },
 
   renderSingleConnection(this: FreeformRenderer, conn: Connection): void {
@@ -3347,7 +3375,7 @@ export const canvasMethods = {
     if (conn.style === 'dashed') {
       path.setAttribute('stroke-dasharray', `${conn.thickness * 5} ${conn.thickness * 4}`);
     }
-    this.svgEl.appendChild(path);
+    this.connectionLayer(conn).appendChild(path);
     this.connectionPaths.set(conn.id, path);
 
     const arrowheads = this.computeArrowheadPolygons(conn);
@@ -3359,7 +3387,7 @@ export const canvasMethods = {
         poly.setAttribute('points', pts.map(p => `${p.x},${p.y}`).join(' '));
         poly.setAttribute('fill', conn.color);
         poly.setAttribute('pointer-events', 'none');
-        this.svgEl.appendChild(poly);
+        this.connectionLayer(conn).appendChild(poly);
         polys.push(poly);
       }
       this.connectionMarkerPaths.set(conn.id, polys);
@@ -3482,9 +3510,19 @@ export const canvasMethods = {
     return result;
   },
 
+  endpointElement(this: FreeformRenderer, id: string): HTMLElement | null {
+    return this.cardEls.get(id) ?? this.inner.querySelector<HTMLElement>(`[data-endpoint-id="${CSS.escape(id)}"]`);
+  },
+
   getCardRect(this: FreeformRenderer, cardId: string): { x: number; y: number; w: number; h: number } | null {
     const card = this.board.cards.find(c => c.id === cardId);
-    if (!card) return null;
+    if (!card) {
+      const rect = this.endpointElement(cardId)?.getBoundingClientRect();
+      if (!rect || !rect.width || !rect.height) return null;
+      const origin = this.inner.getBoundingClientRect();
+      return { x: (rect.left - origin.left) / this.vp.zoom, y: (rect.top - origin.top) / this.vp.zoom,
+        w: rect.width / this.vp.zoom, h: rect.height / this.vp.zoom };
+    }
     return { x: card.x ?? 0, y: card.y ?? 0, w: card.w ?? TILE_DEFAULT_W, h: card.h ?? TILE_DEFAULT_H };
   },
 
@@ -3528,13 +3566,15 @@ export const canvasMethods = {
     };
     addText(bg, bg);
     addText(null, conn.color);
-    this.svgEl.appendChild(g);
+    this.connectionLayer(conn).appendChild(g);
     this.connectionLabelEls.set(conn.id, g);
   },
 
   updateConnectionsForCard(this: FreeformRenderer, cardId: string): void {
+    const card = this.board.cards.find(c => c.id === cardId);
+    const ids = new Set([cardId, ...(card ? nestedEndpoints(card).map(item => item.id) : [])]);
     for (const conn of this.board.connections) {
-      if (conn.fromCardId !== cardId && conn.toCardId !== cardId) continue;
+      if (!(conn.fromCardId && ids.has(conn.fromCardId)) && !(conn.toCardId && ids.has(conn.toCardId))) continue;
       // Culled (off-screen, no DOM) — nothing to update. Its data-derived
       // path gets rebuilt correctly if/when it's promoted back into view.
       if (!this.connectionPaths.has(conn.id)) continue;
@@ -3587,7 +3627,7 @@ export const canvasMethods = {
     this.outer?.removeClass('is-connect-mode');
     this.connectToolBtn?.removeClass('is-active');
     if (this.connectSourceId) {
-      this.cardEls.get(this.connectSourceId)?.removeClass('is-connect-source');
+      this.endpointElement(this.connectSourceId)?.removeClass('is-connect-source');
       this.connectSourceId = null;
     }
     this.stopConnectSourceGhost();
@@ -3597,10 +3637,33 @@ export const canvasMethods = {
     if (this.connectMode) this.exitConnectMode(); else this.enterConnectMode();
   },
 
+  addConnectionPin(this: FreeformRenderer, el: HTMLElement, id: string, anchor: Anchor): void {
+    const { side, t } = anchor;
+    const mid = Math.abs(t - 0.5) < 1e-9 ? ' is-mid' : '';
+    const handle = el.createDiv(`visual-notes-connection-handle visual-notes-connection-handle-${side}${mid}`);
+    handle.dataset.side = side;
+    handle.dataset.t = String(t);
+    const position = `calc(${t * 100}% - 7px)`;
+    handle.setCssStyles(side === 'n' || side === 's' ? { left: position } : { top: position });
+    handle.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      this.startHandleDrag(e, handle, id, anchor);
+    });
+  },
+
+  addItemConnectionHandles(this: FreeformRenderer, el: HTMLElement, id: string): void {
+    el.dataset.endpointId = id;
+    for (const side of ['e', 'w'] as const) this.addConnectionPin(el, id, { side, t: 0.5 });
+  },
+
   addConnectionHandles(this: FreeformRenderer, el: HTMLElement, card: SupportedCard): void {
     // Called from renderCardContent, which empties `el` first — so the pins
     // are already gone even though the signature left on the element says
     // otherwise. Clearing it forces the rebuild that guard would skip.
+    el.dataset.endpointId = card.id;
     delete el.dataset.pinSig;
     this.refreshConnectionHandles(el, card);
 
@@ -3661,24 +3724,7 @@ export const canvasMethods = {
     for (const side of ['n', 's', 'e', 'w'] as const) {
       const horizontal = side === 'n' || side === 's';
       for (const t of horizontal ? across : down) {
-        // The midpoint pin is the only one shown on a plain hover (see the
-        // stylesheet) — it stands in for the single handle each side had
-        // before pins existed, so hovering a card is no busier than it was.
-        const mid = Math.abs(t - 0.5) < 1e-9 ? ' is-mid' : '';
-        const handle = el.createDiv(`visual-notes-connection-handle visual-notes-connection-handle-${side}${mid}`);
-        handle.dataset.side = side;
-        handle.dataset.t = String(t);
-        // Only the along-edge axis is set here; the perpendicular offset
-        // that straddles the border comes from the per-side CSS class.
-        // The 7px back-off is half the pin's hit target, centring it on
-        // its fraction of the edge — keep in step with the stylesheet.
-        if (horizontal) handle.style.left = `calc(${t * 100}% - 7px)`;
-        else handle.style.top = `calc(${t * 100}% - 7px)`;
-        handle.addEventListener('pointerdown', (e) => {
-          e.stopPropagation(); e.preventDefault();
-          handle.setPointerCapture(e.pointerId);
-          this.startHandleDrag(e, handle, card, { side, t });
-        });
+        this.addConnectionPin(el, card.id, { side, t });
       }
     }
   },
@@ -3690,11 +3736,11 @@ export const canvasMethods = {
     for (const el of activeDocument.elementsFromPoint(clientX, clientY)) {
       const handle = el.closest<HTMLElement>('.visual-notes-connection-handle');
       if (!handle) continue;
-      const cardId = handle.closest<HTMLElement>('[data-id]')?.dataset.id;
+      const cardId = handle.closest<HTMLElement>('[data-endpoint-id]')?.dataset.endpointId;
       const side = handle.dataset.side as Anchor['side'] | undefined;
       const t = Number(handle.dataset.t);
       if (!cardId || !side || !Number.isFinite(t)) continue;
-      if (!this.cardEls.has(cardId)) continue;
+      if (!this.inner.contains(handle)) continue;
       return { cardId, anchor: { side, t } };
     }
     return null;
@@ -3711,11 +3757,12 @@ export const canvasMethods = {
 
   startHandleDrag(this: FreeformRenderer,
     e: PointerEvent, handleEl: HTMLElement,
-    card: SupportedCard, anchor: Anchor
+    cardId: string, anchor: Anchor
   ): void {
     const outerRect = this.outer.getBoundingClientRect();
-    const cardRect = this.getCardRect(card.id);
-    const srcEdge = cardRect ? anchorPoint(cardRect, anchor) : this.getEdgeMidpoint(card, anchor.side);
+    const cardRect = this.getCardRect(cardId);
+    if (!cardRect) return;
+    const srcEdge = anchorPoint(cardRect, anchor);
     let hoveredId: string | null = null;
     // Reveals every card's pins for the duration of the drag — the target
     // card isn't hovered in the CSS sense while the source handle holds
@@ -3734,7 +3781,7 @@ export const canvasMethods = {
       // Snap the ghost line's far end onto a pin the moment the pointer is
       // over one, so it's unambiguous which pin a release would land on.
       const overPin = this.anchorAtPoint(ev.clientX, ev.clientY);
-      const pinRect = overPin && overPin.cardId !== card.id ? this.getCardRect(overPin.cardId) : null;
+      const pinRect = overPin && overPin.cardId !== cardId ? this.getCardRect(overPin.cardId) : null;
       const end = pinRect && overPin ? anchorPoint(pinRect, overPin.anchor) : cp;
       this.updateGhostPath(srcEdge.x, srcEdge.y, end.x, end.y);
 
@@ -3746,11 +3793,11 @@ export const canvasMethods = {
       }
 
       const id = this.cardIdAtPoint(ev.clientX, ev.clientY);
-      const newHover = (id && id !== card.id) ? id : null;
+      const newHover = (id && id !== cardId) ? id : null;
       if (newHover !== hoveredId) {
-        if (hoveredId) this.cardEls.get(hoveredId)?.removeClass('is-connect-target');
+        if (hoveredId) this.endpointElement(hoveredId)?.removeClass('is-connect-target');
         hoveredId = newHover;
-        if (hoveredId) this.cardEls.get(hoveredId)?.addClass('is-connect-target');
+        if (hoveredId) this.endpointElement(hoveredId)?.addClass('is-connect-target');
       }
     };
     const onMove = (ev: PointerEvent) => {
@@ -3763,6 +3810,7 @@ export const canvasMethods = {
     const onUp = (ev: PointerEvent) => {
       handleEl.removeEventListener('pointermove', onMove);
       handleEl.removeEventListener('pointerup', onUp);
+      handleEl.removeEventListener('pointercancel', onUp);
       if (moveFramePending) { window.cancelAnimationFrame(moveFrameId); moveFramePending = false; }
       // Read what's under the cursor BEFORE tearing down the linking
       // state. Clearing `is-linking` returns every pin to pointer-events:
@@ -3775,29 +3823,19 @@ export const canvasMethods = {
       this.removeGhostPath();
       this.outer.removeClass('is-linking');
       hoveredPin?.removeClass('is-pin-target');
-      if (hoveredId) this.cardEls.get(hoveredId)?.removeClass('is-connect-target');
+      if (hoveredId) this.endpointElement(hoveredId)?.removeClass('is-connect-target');
 
-      if (!targetId || targetId === card.id) return;
+      if (ev.type === 'pointercancel' || !targetId || targetId === cardId) return;
       // Released squarely on one of the target's pins → pin that end too.
       // Released anywhere else on the card → leave it free-sliding, which
       // is what a plain card-to-card drag has always produced.
       const toAnchor = dropped && dropped.cardId === targetId ? dropped.anchor : undefined;
-      this.finishConnection(card.id, targetId, anchor, toAnchor);
+      this.finishConnection(cardId, targetId, anchor, toAnchor);
     };
 
     handleEl.addEventListener('pointermove', onMove);
     handleEl.addEventListener('pointerup', onUp);
-  },
-
-  getEdgeMidpoint(this: FreeformRenderer, card: Card, side: 'n' | 's' | 'e' | 'w'): { x: number; y: number } {
-    const cx = (card.x ?? 0) + (card.w ?? TILE_DEFAULT_W) / 2;
-    const cy = (card.y ?? 0) + (card.h ?? TILE_DEFAULT_H) / 2;
-    switch (side) {
-      case 'n': return { x: cx, y: card.y ?? 0 };
-      case 's': return { x: cx, y: (card.y ?? 0) + (card.h ?? TILE_DEFAULT_H) };
-      case 'e': return { x: (card.x ?? 0) + (card.w ?? TILE_DEFAULT_W), y: cy };
-      case 'w': return { x: card.x ?? 0, y: cy };
-    }
+    handleEl.addEventListener('pointercancel', onUp);
   },
 
   updateGhostPath(this: FreeformRenderer, sx: number, sy: number, tx: number, ty: number): void {
@@ -3809,7 +3847,7 @@ export const canvasMethods = {
       this.ghostPath.setAttribute('stroke-dasharray', '6 4');
       this.ghostPath.setAttribute('stroke-linecap', 'round');
       this.ghostPath.setAttribute('pointer-events', 'none');
-      this.svgEl.appendChild(this.ghostPath);
+      this.hitSvgEl.appendChild(this.ghostPath);
     }
     this.ghostPath.setAttribute('d', `M ${sx} ${sy} L ${tx} ${ty}`);
   },
@@ -3819,8 +3857,7 @@ export const canvasMethods = {
   },
 
   startConnectSourceGhost(this: FreeformRenderer, sourceId: string): void {
-    const sourceCard = this.board.cards.find(c => c.id === sourceId);
-    if (!sourceCard) return;
+
     this.connectMoveListener = (ev: PointerEvent) => {
       const rect = this.outer.getBoundingClientRect();
       const cursor = screenToCanvas(ev.clientX - rect.left, ev.clientY - rect.top, this.vp);
@@ -3844,8 +3881,8 @@ export const canvasMethods = {
   cardIdAtPoint(this: FreeformRenderer, clientX: number, clientY: number): string | null {
     const els = activeDocument.elementsFromPoint(clientX, clientY);
     for (const el of els) {
-      const cardEl = el.closest<HTMLElement>('[data-id]');
-      if (cardEl?.dataset.id && this.cardEls.has(cardEl.dataset.id)) return cardEl.dataset.id;
+      const endpoint = el.closest<HTMLElement>('[data-endpoint-id]');
+      if (endpoint?.dataset.endpointId && this.inner.contains(endpoint)) return endpoint.dataset.endpointId;
     }
     return null;
   },
@@ -3895,14 +3932,17 @@ export const canvasMethods = {
     livePath.setAttribute('stroke-linecap', 'round');
     livePath.setAttribute('pointer-events', 'none');
     livePath.setAttribute('d', `M ${startCp.x} ${startCp.y} L ${startCp.x} ${startCp.y}`);
-    this.svgEl.appendChild(livePath);
+    this.hitSvgEl.appendChild(livePath);
 
     let endCp = { ...startCp };
     const onMove = (e: PointerEvent) => {
       endCp = screenToCanvas(e.clientX - rect.left, e.clientY - rect.top, this.vp);
       livePath.setAttribute('d', `M ${startCp.x} ${startCp.y} L ${endCp.x} ${endCp.y}`);
     };
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
+      endCp = screenToCanvas(ev.clientX - rect.left, ev.clientY - rect.top, this.vp);
+      const id = this.cardIdAtPoint(ev.clientX, ev.clientY);
+      const pin = this.anchorAtPoint(ev.clientX, ev.clientY);
       activeDocument.removeEventListener('pointermove', onMove);
       activeDocument.removeEventListener('pointerup', onUp);
       livePath.remove();
@@ -3917,7 +3957,9 @@ export const canvasMethods = {
       const conn: Connection = {
         id: crypto.randomUUID(),
         fromPoint: { x: startCp.x, y: startCp.y },
-        toPoint: { x: endCp.x, y: endCp.y },
+        toCardId: id ?? undefined,
+        toAnchor: id && pin?.cardId === id ? pin.anchor : undefined,
+        toPoint: id ? undefined : endCp,
         routing: 'straight',
         color: this.resolveDefaultConnectionColor(),
         style: 'solid',
@@ -3997,7 +4039,7 @@ export const canvasMethods = {
   showConnectionEndpointHandles(this: FreeformRenderer, conn: Connection): void {
     this.hideConnectionEndpointHandles();
 
-    const addHandle = (getPoint: () => { x: number; y: number } | undefined, setPoint: (p: { x: number; y: number }) => void) => {
+    const addHandle = (end: 'from' | 'to', getPoint: () => { x: number; y: number } | undefined, setPoint: (p: { x: number; y: number }) => void) => {
       const p = getPoint();
       if (!p) return;
       const handle = createSvg('circle');
@@ -4015,14 +4057,27 @@ export const canvasMethods = {
         e.stopPropagation(); e.preventDefault();
         this.pushUndo();
         const rect = this.outer.getBoundingClientRect();
+        let moved = false;
         const onMove = (e2: PointerEvent) => {
+          moved = true;
           const cp = screenToCanvas(e2.clientX - rect.left, e2.clientY - rect.top, this.vp);
           setPoint({ x: cp.x, y: cp.y });
           this.rerenderConnection(conn);
         };
-        const onUp = () => {
+        const onUp = (ev: PointerEvent) => {
           activeDocument.removeEventListener('pointermove', onMove);
           activeDocument.removeEventListener('pointerup', onUp);
+          const id = moved ? this.cardIdAtPoint(ev.clientX, ev.clientY) : null;
+          if (id && id !== (end === 'from' ? conn.toCardId : conn.fromCardId)) {
+            const pin = this.anchorAtPoint(ev.clientX, ev.clientY);
+            const anchor = pin?.cardId === id ? pin.anchor : undefined;
+            if (end === 'from') {
+              conn.fromCardId = id; conn.fromAnchor = anchor; delete conn.fromPoint;
+            } else {
+              conn.toCardId = id; conn.toAnchor = anchor; delete conn.toPoint;
+            }
+            this.rerenderConnection(conn);
+          }
           this.scheduleSave();
         };
         activeDocument.addEventListener('pointermove', onMove);
@@ -4030,8 +4085,8 @@ export const canvasMethods = {
       });
     };
 
-    if (!conn.fromCardId) addHandle(() => conn.fromPoint, (p) => { conn.fromPoint = p; });
-    if (!conn.toCardId) addHandle(() => conn.toPoint, (p) => { conn.toPoint = p; });
+    if (!conn.fromCardId) addHandle('from', () => conn.fromPoint, (p) => { conn.fromPoint = p; });
+    if (!conn.toCardId) addHandle('to', () => conn.toPoint, (p) => { conn.toPoint = p; });
     if (conn.fromCardId) this.addEndpointAnchorHandle(conn, 'from');
     if (conn.toCardId) this.addEndpointAnchorHandle(conn, 'to');
   },

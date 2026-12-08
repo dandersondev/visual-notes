@@ -8575,3 +8575,13 @@ button.visual-notes-collaboration-colour-swatch.is-selected {
 body.visual-notes-board-open .notice-container {
   right: clamp(16px, 26vw, 360px);
 }
+
+.visual-notes-checklist-item[data-endpoint-id],
+.visual-notes-kanban-item[data-endpoint-id] {
+  position: relative;
+}
+
+:is(.visual-notes-checklist-item, .visual-notes-kanban-item, .visual-notes-column-child):hover > .visual-notes-connection-handle.is-mid {
+  opacity: 1;
+  pointer-events: auto;
+}
