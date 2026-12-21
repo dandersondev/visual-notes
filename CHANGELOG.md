@@ -2,6 +2,17 @@
 
 All notable user-facing changes to Visual Notes.
 
+## 1.6.0
+
+### Canvas editing improvements
+
+- Drag a card or drawing by its edges to resize it. Corner handles still work. Images and videos keep their proportions. (#49)
+- Double-click a title to rename columns, kanban boards and lanes, calendars, storyboards and tiles. Enter saves and Escape cancels. (#50)
+- Use Ctrl or Cmd with C, X, V or D to copy, cut, paste or duplicate a selection. Delete removes selected items. Ctrl/Cmd+Z undoes and Ctrl/Cmd+Shift+Z redoes. Desktop menus show shortcut hints. (#51)
+- Hold Alt (Option on Mac) while moving or resizing a card for precise placement. Release it to resume snapping. (#52)
+- Notes, Text cards, checklists and callouts grow to fit their contents in columns. Scroll long columns without panning the canvas. (#53)
+- Use Tab and Shift+Tab to indent and outdent lines or selections in Note and Text editors. (#54)
+
 ## 1.4.23
 
 ### Improved

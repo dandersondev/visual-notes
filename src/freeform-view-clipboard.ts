@@ -29,6 +29,7 @@ import type { FreeformRenderer } from './freeform-view';
 declare module './freeform-view' {
   interface FreeformRenderer {
     collectSelectionBundle(): CardBundle | null;
+    duplicateSelected(): void;
     copySelection(cut?: boolean): void;
     hasClipboardBundle(): boolean;
     readBundleFromText(text: string): CardBundle | null;
@@ -83,6 +84,19 @@ export const clipboardMethods = {
     return JSON.parse(JSON.stringify({ cards, connections, drawings })) as CardBundle;
   },
 
+  duplicateSelected(this: FreeformRenderer): void {
+    const bundle = this.collectSelectionBundle();
+    if (!bundle) return;
+    const box = bundleBBox(bundle);
+    if (!box) return;
+    for (const card of bundle.cards) {
+      if (card.kind === 'kanban-column') for (const item of card.items) item.done = false;
+    }
+    // Duplicate beside the originals without changing the clipboard.
+    const gap = this.snapToGridEnabled ? Math.max(this.snapGridSize, PASTE_FALLBACK_OFFSET) : PASTE_FALLBACK_OFFSET;
+    this.pasteBundleAt(bundle, (box.minX + box.maxX) / 2 + gap, (box.minY + box.maxY) / 2 + gap);
+  },
+
   copySelection(this: FreeformRenderer, cut = false): void {
     const bundle = this.collectSelectionBundle();
     if (!bundle) return;
@@ -93,11 +107,9 @@ export const clipboardMethods = {
     void navigator.clipboard?.writeText(CLIPBOARD_MARKER + JSON.stringify(bundle)).catch(() => { /* in-memory copy stands */ });
 
     if (cut) {
-      // Two separate undo entries when the selection spans both cards and
-      // ink, since each delete pushes its own — an acceptable seam for a
-      // combination that's rare in practice.
-      if (!this.selection.isEmpty()) this.deleteSelected();
-      if (this.selectedDrawingIds.size > 0) this.deleteSelectedDrawing();
+      // The bundle includes a selected frame's contents. Move those too.
+      for (const card of bundle.cards) this.selection.add(card.id);
+      this.deleteSelected();
     }
     new Notice(`${cut ? 'Cut' : 'Copied'} ${describeBundle(bundle)}.`);
   },
@@ -172,11 +184,8 @@ export const clipboardMethods = {
 
     this.selection.clear();
     this.deselectDrawing();
-    if (fresh.cards.length) {
-      for (const card of fresh.cards) this.selection.add(card.id);
-    } else {
-      // Ink-only paste — there are no cards to select, so select the
-      // pasted sketches instead and the usual selection UI still applies.
+    for (const card of fresh.cards) this.selection.add(card.id);
+    if (fresh.drawings.length) {
       for (const stroke of fresh.drawings) this.selectedDrawingIds.add(stroke.groupId);
       this.refreshDrawingSelectionVisual();
     }

@@ -87,6 +87,7 @@ export const cardsCalendarMethods = {
     input.value = current ?? '';
     input.className = 'visual-notes-dataview-title-input';
     input.addEventListener('pointerdown', e => e.stopPropagation());
+    input.addEventListener('dblclick', e => e.stopPropagation());
     span.replaceWith(input);
     const commit = () => {
       const v = input.value.trim() || undefined;
@@ -95,8 +96,15 @@ export const cardsCalendarMethods = {
     };
     input.addEventListener('blur', commit);
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
-      if (e.key === 'Escape') { input.removeEventListener('blur', commit); this.rerenderCard(cardEl, card); }
+      e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      e.preventDefault();
+      if (e.key === 'Escape') {
+        input.removeEventListener('blur', commit);
+        this.rerenderCard(cardEl, card);
+      }
+      this.outer.focus({ preventScroll: true });
     });
     window.requestAnimationFrame(() => { input.focus(); input.select(); });
   },

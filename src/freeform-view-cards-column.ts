@@ -140,16 +140,18 @@ export const cardsColumnMethods = {
       else { titleEl.addClass('visual-notes-kanban-title-empty'); titleEl.setText('Untitled column'); }
     };
     const commit = () => {
-      if (cancelled) { restore(original || undefined); return; }
+      if (cancelled || input.value.trim() === original) { restore(original || undefined); return; }
       this.pushUndo();
       card.title = input.value.trim() || undefined;
       restore(card.title);
       this.scheduleSave();
     };
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
-      else if (e.key === 'Escape') { e.preventDefault(); cancelled = true; input.blur(); }
       e.stopPropagation();
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+      e.preventDefault();
+      cancelled = e.key === 'Escape';
+      this.outer.focus({ preventScroll: true });
     });
     input.addEventListener('blur', commit);
     window.requestAnimationFrame(() => { input.focus(); input.select(); });
@@ -165,8 +167,10 @@ export const cardsColumnMethods = {
     // Every child kind, tiles included, fills the tray's width — align-items:
     // stretch on the stack handles this automatically as long as no explicit
     // width is set here, matching the backdrop box the tile now renders with.
-    if (child.kind !== 'sticky' || child.blank) {
-      childEl.style.height = `${child.h ?? TILE_DEFAULT_H}px`;
+    // A narrower tray wraps text onto more lines. Let layout fit those
+    // lines while retaining the canvas dimensions for extraction.
+    if (child.kind !== 'sticky' && child.kind !== 'text' && child.kind !== 'checklist' && child.kind !== 'callout') {
+      childEl.setCssStyles({ height: `${child.h ?? TILE_DEFAULT_H}px` });
     }
     this.renderCardContent(childEl, child);
     this.bindColumnChildEvents(childEl, column, child);
@@ -194,6 +198,8 @@ export const cardsColumnMethods = {
       switch (child.kind) {
         case 'tile':      await this.activateTile(child); break;
         case 'sticky':    this.editStickyInline(childEl, child); break;
+        case 'text':      this.editTextInline(childEl, child); break;
+        case 'callout':   this.editCalloutInline(childEl, child); break;
         case 'note-link':
           if (target.closest('.visual-notes-notelink-preview')) this.editNoteLinkInline(childEl, child);
           else await this.activateNoteLink(child);
@@ -270,24 +276,28 @@ export const cardsColumnMethods = {
       // Locked column: children stay put — no drag ever starts.
       if (column.locked) return;
 
-      let wasDragged = false;
-      const sx = e.clientX, sy = e.clientY;
-      const startE = e;
-
-      const onMove = (e2: PointerEvent) => {
-        if (!wasDragged && Math.hypot(e2.clientX - sx, e2.clientY - sy) > DRAG_THRESHOLD) {
-          wasDragged = true;
-          activeDocument.removeEventListener('pointermove', onMove);
-          activeDocument.removeEventListener('pointerup', onUp);
-          this.startColumnChildDrag(startE, column, child, childEl);
-        }
+      const doc = childEl.ownerDocument;
+      const onMove = (move: PointerEvent) => {
+        if (move.pointerId !== e.pointerId) return;
+        const dx = move.clientX - e.clientX, dy = move.clientY - e.clientY;
+        if (Math.hypot(dx, dy) <= DRAG_THRESHOLD) return;
+        cleanup();
+        const stack = childEl.parentElement;
+        if (e.pointerType === 'touch' && Math.abs(dy) > Math.abs(dx)
+          && stack && stack.scrollHeight > stack.clientHeight) return;
+        this.startColumnChildDrag(e, column, child, childEl);
       };
-      const onUp = () => {
-        activeDocument.removeEventListener('pointermove', onMove);
-        activeDocument.removeEventListener('pointerup', onUp);
+      const onUp = (up: PointerEvent) => {
+        if (up.pointerId === e.pointerId) cleanup();
       };
-      activeDocument.addEventListener('pointermove', onMove);
-      activeDocument.addEventListener('pointerup', onUp);
+      const cleanup = () => {
+        doc.removeEventListener('pointermove', onMove);
+        doc.removeEventListener('pointerup', onUp);
+        doc.removeEventListener('pointercancel', onUp);
+      };
+      doc.addEventListener('pointermove', onMove);
+      doc.addEventListener('pointerup', onUp);
+      doc.addEventListener('pointercancel', onUp);
     });
   },
 
@@ -343,6 +353,7 @@ export const cardsColumnMethods = {
     const removeIndicator = () => { dropIndicator?.remove(); dropIndicator = null; };
 
     const onMove = (e: PointerEvent) => {
+      if (e.pointerId !== startEvent.pointerId) return;
       lastPointer = { x: e.clientX, y: e.clientY };
       ghost.style.left = `${rect.left + (e.clientX - startEvent.clientX)}px`;
       ghost.style.top = `${rect.top + (e.clientY - startEvent.clientY)}px`;
@@ -383,14 +394,17 @@ export const cardsColumnMethods = {
       if (!placed) { insertBeforeChildId = null; foundStackEl.appendChild(dropIndicator); }
     };
 
-    const onUp = () => {
+    const onUp = (event: PointerEvent) => {
+      if (event.pointerId !== startEvent.pointerId) return;
       activeDocument.removeEventListener('pointermove', onMove);
       activeDocument.removeEventListener('pointerup', onUp);
+      activeDocument.removeEventListener('pointercancel', onUp);
       window.cancelAnimationFrame(tiltRafId);
       ghost.remove();
       removeIndicator();
       childEl.removeClass('is-dragging');
       this.clearTrashHover();
+      if (event.type === 'pointercancel') return;
       this.pushUndo();
 
       // Dropped on the trash zone: remove from the column outright rather
@@ -438,6 +452,7 @@ export const cardsColumnMethods = {
 
     activeDocument.addEventListener('pointermove', onMove);
     activeDocument.addEventListener('pointerup', onUp);
+    activeDocument.addEventListener('pointercancel', onUp);
   },
 
   settleColumnChild(this: FreeformRenderer, columnId: string, childId: string): void {

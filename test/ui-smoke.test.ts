@@ -70,6 +70,65 @@ function setup(
 // CI, from tests that themselves passed.
 const live: FreeformRenderer[] = [];
 
+describe('UI smoke: column sizing and navigation', () => {
+  const makeColumn = (): ColumnCard => ({
+    id: 'tray', kind: 'column', w: 260, h: 240, children: [
+      { id: 'note', kind: 'sticky', blank: true, w: 440, h: 60, text: 'test'.repeat(160), color: '#fff' },
+      { id: 'text', kind: 'text', w: 800, h: 30, text: 'long'.repeat(100), fontSize: 16 },
+      { id: 'list', kind: 'checklist', h: 80, items: [], color: '#fff' },
+      { id: 'callout', kind: 'callout', h: 80, text: 'hello', color: '#fff' },
+      { id: 'tile', kind: 'tile', h: 105, label: 'Open', icon: 'star', color: '#fff', target: { kind: 'note', path: 'X.md' } },
+    ],
+  });
+
+  it('lets text content determine child height without overwriting the original canvas sizes', () => {
+    const column = makeColumn();
+    const { renderer, container } = setup([column]);
+    const children = container.querySelectorAll<HTMLElement>('.visual-notes-column-child');
+    expect(Array.from(children, child => child.style.height)).toEqual(['', '', '', '', '105px']);
+    expect(renderer.textCardResizeObs.has('text')).toBe(false);
+    children[1].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(children[1].querySelector('.visual-notes-text-editor')).toBeTruthy();
+    expect(column.children[1]).toMatchObject({ w: 800, h: 30 });
+    const menu = new Menu();
+    vi.spyOn(renderer, 'newMenu').mockReturnValue(menu);
+    children[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const items = menu.items as unknown as { title: string; __trigger(): void }[];
+    items.find(item => item.title === 'Extract to canvas')!.__trigger();
+    expect(renderer.cardEls.get('note')!.style.height).toBe('60px');
+    expect(renderer.cardEls.get('note')!.style.width).toBe('440px');
+  });
+
+  it('scrolls overflowing columns, keeps modifier zoom and pans when everything fits', () => {
+    const { renderer, container } = setup([makeColumn()]);
+    const stack = container.querySelector<HTMLElement>('.visual-notes-column-stack')!;
+    const text = stack.querySelector<HTMLElement>('.visual-notes-sticky-text')!;
+    const wheel = (ctrlKey = false) => text.dispatchEvent(new WheelEvent('wheel', {
+      bubbles: true, cancelable: true, deltaY: 40, ctrlKey,
+    }));
+    Object.defineProperty(stack, 'scrollHeight', { value: 600, configurable: true });
+    expect(wheel()).toBe(true);
+    expect(renderer.vp.y).toBe(0);
+    expect(wheel(true)).toBe(false);
+    expect(renderer.vp.zoom).not.toBe(1);
+    Object.defineProperty(stack, 'scrollHeight', { value: 0 });
+    const y = renderer.vp.y;
+    expect(wheel()).toBe(false);
+    expect(renderer.vp.y).toBe(y - 40);
+  });
+
+  it('allows a vertical touch swipe without dragging the note out of a scrollable column', () => {
+    const { renderer, container } = setup([makeColumn()]);
+    const stack = container.querySelector<HTMLElement>('.visual-notes-column-stack')!;
+    Object.defineProperty(stack, 'scrollHeight', { value: 600 });
+    const drag = vi.spyOn(renderer, 'startColumnChildDrag');
+    stack.firstElementChild!.dispatchEvent(pointer('pointerdown', 40, 80, { pointerType: 'touch' }));
+    document.dispatchEvent(pointer('pointermove', 41, 20, { pointerType: 'touch' }));
+    document.dispatchEvent(pointer('pointercancel', 41, 20, { pointerType: 'touch' }));
+    expect(drag).not.toHaveBeenCalled();
+  });
+});
+
 describe('UI smoke: sticky connection anchors follow content height', () => {
   const observers = new Map<Element, { resize: () => void; disconnect: ReturnType<typeof vi.fn> }>();
   beforeEach(() => {
@@ -144,6 +203,51 @@ afterEach(() => {
 });
 
 describe('UI smoke: drag a card', () => {
+  it('switches snapping mid-drag without pointer movement or changing the magnet setting', async () => {
+    const card: StickyCard = { id: 'a', kind: 'sticky', x: 0, y: 0, text: 'A', color: '#fff' };
+    const other: StickyCard = { ...card, id: 'b', x: 101, y: 7 };
+    const { renderer } = setup([card, other]);
+    renderer.toggleSnapToGrid();
+    renderer.selection.select('a');
+    renderer.selection.add('b');
+    renderer.vp.zoom = 2;
+    const el = renderer.cardEls.get('a')!;
+    const frame = () => new Promise(resolve => window.requestAnimationFrame(resolve));
+    el.dispatchEvent(pointer('pointerdown', 10, 10));
+    el.dispatchEvent(pointer('pointermove', 52, 36));
+    await frame();
+    expect(card).toMatchObject({ x: 32, y: 0 });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true }));
+    await frame();
+    expect(card).toMatchObject({ x: 21, y: 13 });
+    expect(other).toMatchObject({ x: 122, y: 20 });
+    expect(renderer.snapToGridEnabled).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' }));
+    await frame();
+    expect(card).toMatchObject({ x: 32, y: 0 });
+    expect(other).toMatchObject({ x: 133, y: 7 });
+    el.dispatchEvent(pointer('pointerup', 52, 36));
+    renderer.undo();
+    expect(renderer.board.cards[0]).toMatchObject({ x: 0, y: 0 });
+  });
+
+  it('drops at the exact Alt position and snaps normally on the next drag', async () => {
+    const card: StickyCard = { id: 'a', kind: 'sticky', x: 0, y: 0, text: 'A', color: '#fff' };
+    const { renderer } = setup([card]);
+    renderer.toggleSnapToGrid();
+    const el = renderer.cardEls.get('a')!;
+    el.dispatchEvent(pointer('pointerdown', 10, 10, { altKey: true }));
+    el.dispatchEvent(pointer('pointermove', 30, 20, { altKey: true }));
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    el.dispatchEvent(pointer('pointerup', 31, 23, { altKey: true }));
+    expect(card).toMatchObject({ x: 21, y: 13 });
+    expect(renderer.snapToGridEnabled).toBe(true);
+    el.dispatchEvent(pointer('pointerdown', 31, 23));
+    el.dispatchEvent(pointer('pointermove', 40, 43));
+    el.dispatchEvent(pointer('pointerup', 40, 43));
+    expect(card).toMatchObject({ x: 32, y: 32 });
+  });
+
   it('moving the pointer past the drag threshold updates the card\'s x/y in board data', () => {
     const sticky: StickyCard = { id: 's1', kind: 'sticky', x: 0, y: 0, w: 240, h: 160, text: 'hi', color: '#fff' };
     const { renderer, board, container } = setup([sticky]);
@@ -205,6 +309,73 @@ describe('UI smoke: drag a card', () => {
 });
 
 describe('UI smoke: resize a card', () => {
+  const tile = (): TileCard => ({
+    id: 'tile', kind: 'tile', label: 'Tile', icon: 'star', color: '#fff',
+    target: { kind: 'note', path: 'X.md' }, x: 17, y: 21, w: 203, h: 137,
+  });
+
+  it.each([
+    ['e', 17, 21, 224, 137],
+    ['w', 36, 21, 184, 137],
+    ['s', 17, 21, 203, 148],
+    ['n', 17, 34, 203, 124],
+  ] as const)('resizes only the %s edge at 2x zoom and undoes in one step', (side, x, y, w, h) => {
+    const card = tile();
+    const { renderer, board } = setup([card]);
+    renderer.vp.zoom = 2;
+    const el = renderer.cardEls.get(card.id)!;
+    expect(el.querySelectorAll('.visual-notes-card-resize-handle')).toHaveLength(8);
+    const edge = el.querySelector<HTMLElement>('.visual-notes-card-resize-handle--' + side)!;
+    edge.dispatchEvent(pointer('pointerdown', 10, 10));
+    el.dispatchEvent(pointer('pointermove', 50, 34));
+    el.dispatchEvent(pointer('pointerup', 50, 34));
+    expect(card).toMatchObject({ x, y, w, h });
+    expect(el.style.width).toBe(w + 'px');
+    expect(el.style.height).toBe(h + 'px');
+    renderer.undo();
+    expect(board.cards[0]).toMatchObject(tile());
+  });
+
+  it('switches between snapped and precise edge resizing while keeping the far edge pinned', async () => {
+    const card = tile();
+    const { renderer } = setup([card]);
+    renderer.toggleSnapToGrid();
+    const el = renderer.cardEls.get(card.id)!;
+    const edge = el.querySelector<HTMLElement>('.visual-notes-card-resize-handle--w')!;
+    edge.dispatchEvent(pointer('pointerdown', 10, 10));
+    el.dispatchEvent(pointer('pointermove', 30, 75));
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    expect(card).toMatchObject({ x: 28, w: 192, h: 137 });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true }));
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    expect(card).toMatchObject({ x: 37, w: 183, h: 137 });
+    el.dispatchEvent(pointer('pointerup', 33, 75, { altKey: true }));
+    expect(card).toMatchObject({ x: 40, w: 180, h: 137 });
+    expect(renderer.snapToGridEnabled).toBe(true);
+  });
+
+  it('limits auto-height notes to side edges and clamps the minimum width', () => {
+    const card: StickyCard = { id: 'n', kind: 'sticky', x: 13, y: 12, w: 207, text: 'test', color: '#fff' };
+    const { renderer } = setup([card]);
+    const el = renderer.cardEls.get(card.id)!;
+    expect(el.querySelectorAll('.visual-notes-resize-edge')).toHaveLength(2);
+    el.querySelector<HTMLElement>('.visual-notes-card-resize-handle--w')!.dispatchEvent(pointer('pointerdown', 0, 0));
+    el.dispatchEvent(pointer('pointermove', 500, 50));
+    el.dispatchEvent(pointer('pointerup', 500, 50));
+    expect(card).toMatchObject({ x: 100, y: 12, w: 120 });
+    expect(el.style.height).toBe('');
+  });
+
+  it('scales an image from the top edge about the bottom midpoint', () => {
+    const card: Card = { id: 'pic', kind: 'image', x: 100, y: 80, w: 320, h: 160, source: { type: 'vault', path: 'photo.png' } };
+    const { renderer } = setup([card]);
+    const el = renderer.cardEls.get(card.id)!;
+    el.querySelector<HTMLElement>('.visual-notes-card-resize-handle--n')!.dispatchEvent(pointer('pointerdown', 10, 50));
+    el.dispatchEvent(pointer('pointermove', 60, 10));
+    el.dispatchEvent(pointer('pointerup', 60, 10));
+    expect(card).toMatchObject({ x: 60, y: 40, w: 400, h: 200 });
+  });
+
   it('dragging the se resize handle grows the card\'s w/h in board data', () => {
     const tile: TileCard = {
       id: 't1', kind: 'tile', x: 0, y: 0, w: 200, h: 120, label: 'Tile', icon: 'star', color: '#3B82F6',
@@ -646,6 +817,100 @@ describe('UI smoke: note editor gets the text-format bubble menu (bug #8)', () =
   });
 });
 
+describe('UI smoke: Note and Text indentation', () => {
+  const pad = '\u00a0'.repeat(4);
+  function open(kind: 'sticky' | 'text', html: string) {
+    const card: StickyCard | TextCard = kind === 'sticky'
+      ? { id: 'n', kind, text: '', color: '#fff' }
+      : { id: 'n', kind, text: '', fontSize: 16 };
+    const { renderer } = setup([card]);
+    const el = renderer.cardEls.get(card.id)!;
+    if (card.kind === 'sticky') renderer.editStickyInline(el, card);
+    else renderer.editTextInline(el, card);
+    const editor = el.querySelector<HTMLElement>('.visual-notes-' + kind + '-editor')!;
+    editor.innerHTML = html;
+    const sel = document.getSelection()!;
+    const tab = (init: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true, ...init });
+      editor.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    return { editor, card, sel, tab };
+  }
+
+  it.each(['sticky', 'text'] as const)('keeps the caret and saves indentation in %s', kind => {
+    const { editor, card, sel, tab } = open(kind, 'first<div>second</div>');
+    const line = editor.lastChild!.firstChild!;
+    sel.collapse(line, 3);
+    expect(tab()).toBe(true);
+    expect(line.textContent).toBe(pad + 'second');
+    expect(sel.anchorOffset).toBe(7);
+    expect(tab({ shiftKey: true })).toBe(true);
+    expect(sel.anchorOffset).toBe(3);
+    expect(line.textContent).toBe('second');
+    expect(tab({ shiftKey: true })).toBe(true);
+    expect(tab({ ctrlKey: true })).toBe(false);
+    tab();
+    editor.dispatchEvent(new FocusEvent('blur'));
+    expect(card.text).toBe('first<div>&nbsp;&nbsp;&nbsp;&nbsp;second</div>');
+  });
+
+  it('preserves inline formatting and a reversed multiline selection', () => {
+    const { editor, sel, tab } = open('sticky', '<p><strong>one</strong></p><p>two<br>three</p><p>four</p>');
+    const start = editor.querySelector('strong')!.firstChild!;
+    const end = editor.children[1].lastChild!;
+    sel.setBaseAndExtent(end, 2, start, 1);
+    tab();
+    expect(editor.textContent).toBe(pad + 'one' + pad + 'two' + pad + 'threefour');
+    expect(sel.anchorNode).toBe(end);
+    expect(sel.focusNode).toBe(start);
+    tab({ shiftKey: true });
+    expect(editor.innerHTML).toBe('<p><strong>one</strong></p><p>two<br>three</p><p>four</p>');
+    expect(sel.anchorOffset).toBe(2);
+    expect(sel.focusOffset).toBe(1);
+  });
+
+  it('indents an empty editor and handles plain newlines without touching the next line', () => {
+    const { editor, sel, tab } = open('text', '');
+    sel.collapse(editor, 0);
+    tab();
+    expect(editor.textContent).toBe(pad);
+    expect(sel.anchorOffset).toBe(4);
+    editor.textContent = 'one\ntwo\nthree';
+    sel.setBaseAndExtent(editor.firstChild!, 1, editor.firstChild!, 8);
+    tab();
+    expect(editor.textContent).toBe(pad + 'one\n' + pad + 'two\nthree');
+    tab({ shiftKey: true });
+    expect(editor.textContent).toBe('one\ntwo\nthree');
+  });
+
+  it('recognises paragraph boundaries and line breaks inside inline formatting', () => {
+    const { editor, sel, tab } = open('sticky', '<p>before</p><p><em>first<br>next</em></p>');
+    const second = editor.children[1];
+    sel.collapse(second, 0);
+    tab();
+    expect(editor.textContent).toBe('before' + pad + 'firstnext');
+    const next = second.querySelector('em')!.lastChild!;
+    sel.collapse(next, 2);
+    tab();
+    expect(next.textContent).toBe(pad + 'next');
+    sel.setBaseAndExtent(editor, 1, editor, 2);
+    tab({ shiftKey: true });
+    expect(editor.innerHTML).toBe('<p>before</p><p><em>first<br>next</em></p>');
+  });
+
+  it('moves a bullet with its text and leaves neighbouring bullets alone', () => {
+    const { editor, sel, tab } = open('sticky', '<ul><li>one</li><li>two</li></ul>');
+    const items = editor.querySelectorAll('li');
+    sel.collapse(items[1].firstChild!, 1);
+    tab();
+    expect(items[0].style.marginInlineStart).toBe('');
+    expect(items[1].style.marginInlineStart).toBe('2em');
+    tab({ shiftKey: true });
+    expect(items[1].style.marginInlineStart).toBe('');
+  });
+});
+
 describe('UI smoke: sticky editor text colour', () => {
   afterEach(() => { document.body.removeClass('theme-dark'); });
 
@@ -1007,6 +1272,64 @@ describe('UI smoke: deleting a card resets the floating format bar (bug #5)', ()
 });
 
 describe('UI smoke: keyboard shortcut', () => {
+  it('shows shortcut hints on the desktop column menu', () => {
+    const column: ColumnCard = { id: 'tray', kind: 'column', children: [] };
+    const { renderer } = setup([column]);
+    const menu = new Menu();
+    vi.spyOn(renderer, 'newMenu').mockReturnValue(menu);
+    renderer.cardEls.get('tray')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const hints = (menu.items as unknown as { title: string | DocumentFragment }[])
+      .flatMap(({ title }) => typeof title === 'string' ? [] : [title.querySelector('.visual-notes-menu-shortcut')?.textContent]);
+    expect(hints).toEqual(['Ctrl+C', 'Ctrl+X', 'Ctrl+D', 'Delete']);
+  });
+
+  it.each(['ctrlKey', 'metaKey'])('edits columns before host hotkeys with %s', modifier => {
+    const column: ColumnCard = { id: 'tray', kind: 'column', x: 10, y: 10, w: 375, h: 520, children: [] };
+    const { renderer, board } = setup([column]);
+    const header = renderer.cardEls.get('tray')!.querySelector<HTMLElement>('.visual-notes-column-header')!;
+    header.dispatchEvent(pointer('pointerdown', 20, 20));
+    header.dispatchEvent(pointer('pointerup', 20, 20));
+    expect(document.activeElement).toBe(renderer.outer);
+    const host = vi.fn();
+    document.addEventListener('keydown', host, true);
+    const press = (key: string, shiftKey = false) => {
+      const event = new KeyboardEvent('keydown', { key, [modifier]: key !== 'Delete', shiftKey, bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(key !== 'v');
+    };
+    const paste = () => {
+      press('v');
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: { getData: () => '', items: [] } });
+      document.activeElement!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    try {
+      press('D');
+      expect(board.cards[1]).toMatchObject({ kind: 'column', w: 375, h: 520 });
+      expect(board.cards[1].id).not.toBe('tray');
+      press('c');
+      renderer.toolbarEl.tabIndex = 0;
+      renderer.toolbarEl.focus();
+      paste();
+      expect(board.cards).toHaveLength(3);
+      press('x');
+      expect(board.cards).toHaveLength(2);
+      paste();
+      expect(board.cards[2]).toMatchObject({ kind: 'column', w: 375, h: 520 });
+      renderer.selection.add('tray');
+      press('Delete');
+      expect(board.cards).toHaveLength(1);
+      press('z');
+      expect(board.cards).toHaveLength(3);
+      press('Z', true);
+      expect(board.cards).toHaveLength(1);
+      expect(host).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('keydown', host, true);
+    }
+  });
+
   it.each(['Delete', 'Backspace'])('%s deletes a clicked card after focus was outside the board', key => {
     const sticky: StickyCard = { id: 's1', kind: 'sticky', x: 0, y: 0, w: 240, h: 160, text: 'hi', color: '#fff' };
     const { renderer, board } = setup([sticky]);
@@ -2629,6 +2952,78 @@ describe('UI smoke: kanban/column header buttons stay clickable (delegated point
 });
 
 describe('UI smoke: double-clicking the header (not just the title text) opens rename, incl. "Untitled" placeholders', () => {
+  const tile: TileCard = { id: 't', kind: 'tile', label: 'Tile', subtitle: 'Details', icon: 'star', color: '#fff', target: { kind: 'note', path: 'X.md' } };
+  const cases: [string, Card, string][] = [
+    ['column-title', { id: 'c', kind: 'column', children: [] }, 'title'],
+    ['kanban-title', { id: 'k', kind: 'kanban-column', items: [], color: '#fff' }, 'title'],
+    ['kanban-board-title', { id: 'b', kind: 'kanban-board', columns: [] }, 'title'],
+    ['dataview-title', { id: 'd', kind: 'calendar' }, 'title'],
+    ['storyboard-card-title', { id: 's', kind: 'storyboard', sections: [] }, 'title'],
+    ['tile-label', { ...tile }, 'label'],
+    ['tile-subtitle', { ...tile }, 'subtitle'],
+  ];
+  it.each(cases)('keeps both clicks on %s and saves the edit with Enter', async (cls, card, field) => {
+    const { renderer } = setup([card]);
+    const el = renderer.cardEls.get(card.id)!;
+    const title = el.querySelector<HTMLElement>('.visual-notes-' + cls)!;
+    const capture = vi.spyOn(el, 'setPointerCapture');
+    for (let i = 0; i < 2; i++) {
+      title.dispatchEvent(pointer('pointerdown', 20, 10));
+      title.dispatchEvent(pointer('pointerup', 20, 10));
+      expect(capture).not.toHaveBeenCalled();
+    }
+    title.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    const input = el.querySelector<HTMLInputElement>('input[type="text"]')!;
+    expect(document.activeElement).toBe(input);
+    input.value = 'Renamed';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(card).toMatchObject({ [field]: 'Renamed' });
+    expect(document.activeElement).toBe(renderer.outer);
+  });
+
+  it('cancels a nested kanban column rename without changing the board title or history', async () => {
+    const card: KanbanBoardCard = {
+      id: 'board', kind: 'kanban-board', title: 'Project',
+      columns: [{ id: 'lane', title: 'Next', color: '#fff', items: [] }],
+    };
+    const { renderer } = setup([card]);
+    const el = renderer.cardEls.get(card.id)!;
+    const capture = vi.spyOn(el, 'setPointerCapture');
+    const history = vi.spyOn(renderer, 'pushUndo');
+    const title = el.querySelector<HTMLElement>('.visual-notes-kanban-title')!;
+    title.dispatchEvent(pointer('pointerdown', 10, 10));
+    title.dispatchEvent(pointer('pointerup', 10, 10));
+    expect(capture).not.toHaveBeenCalled();
+    title.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    const input = title.querySelector('input')!;
+    input.value = 'Discard';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(title.textContent).toBe('Next');
+    expect(card.columns[0].title).toBe('Next');
+    expect(card.title).toBe('Project');
+    expect(history).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(renderer.outer);
+  });
+
+  it('still drags from a column title and cleans up an off-card release', () => {
+    const card: ColumnCard = { id: 'c', kind: 'column', x: 0, y: 0, children: [] };
+    const { renderer } = setup([card]);
+    const el = renderer.cardEls.get(card.id)!;
+    const title = el.querySelector<HTMLElement>('.visual-notes-column-title')!;
+    const capture = vi.spyOn(el, 'setPointerCapture');
+    title.dispatchEvent(pointer('pointerdown', 10, 10));
+    document.dispatchEvent(pointer('pointerup', 11, 10));
+    document.dispatchEvent(pointer('pointermove', 50, 50));
+    expect(capture).not.toHaveBeenCalled();
+    title.dispatchEvent(pointer('pointerdown', 10, 10));
+    document.dispatchEvent(pointer('pointermove', 50, 50));
+    expect(capture).toHaveBeenCalledTimes(1);
+    el.dispatchEvent(pointer('pointerup', 50, 50));
+    expect(card).toMatchObject({ x: 40, y: 40 });
+  });
+
   it('single-column kanban card: dblclick on the header background, not the title, renames an untitled card', () => {
     const kb: KanbanColumnCard = { id: 'kb1', kind: 'kanban-column', x: 0, y: 0, w: 260, h: 300, color: '#fff', items: [] };
     const { container } = setup([kb]);
@@ -2965,6 +3360,25 @@ describe('UI smoke: pen strokes only merge into one group when drawn close toget
     expect(renderer.buildPenOutlineD(thin)).not.toBe(renderer.buildPenOutlineD(thick));
   });
 
+  it('stretches a drawing from its side without changing height or pen width', () => {
+    const { renderer, board } = setup([]);
+    const stroke: DrawingStroke = {
+      id: 'stroke', groupId: 'drawing', color: '#000', width: 4,
+      points: [{ x: 0, y: 0 }, { x: 80, y: 40 }],
+    };
+    board.drawings.push(stroke);
+    renderer.renderSingleDrawing(stroke);
+    renderer.selectedDrawingIds.add(stroke.groupId);
+    renderer.refreshDrawingSelectionVisual();
+    renderer.drawingBoxEl!.querySelector<HTMLElement>('.visual-notes-drawing-resize-handle--e')!
+      .dispatchEvent(pointer('pointerdown', 80, 20));
+    document.dispatchEvent(pointer('pointermove', 120, 60));
+    document.dispatchEvent(pointer('pointerup', 120, 60));
+    expect(stroke.points[1].x).toBeGreaterThan(80);
+    expect(stroke.points.map(p => p.y)).toEqual([0, 40]);
+    expect(stroke.width).toBe(4);
+  });
+
   it('preserves stylus pressure when a drawing is moved or resized', () => {
     const { renderer, board } = setup([]);
     const stroke: DrawingStroke = {
@@ -3139,6 +3553,30 @@ describe('UI smoke: drawing commands and keyboard history', () => {
     document.dispatchEvent(pointer('pointermove', 60, 10, extra));
     document.dispatchEvent(pointer('pointerup', 100, 0, extra));
   }
+
+  it('duplicates and cuts a column and sketch together in single undo steps', () => {
+    const { renderer, board } = setup([{ id: 'tray', kind: 'column', children: [] }]);
+    renderer.enterPenMode();
+    draw(renderer);
+    renderer.exitPenMode();
+    renderer.selectedDrawingIds.add(board.drawings[0].groupId);
+    renderer.selection.select('tray');
+    const press = (key: string) => renderer.outer.dispatchEvent(
+      new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }));
+    press('d');
+    expect(board.drawings).toHaveLength(2);
+    expect(board.drawings[1].groupId).not.toBe(board.drawings[0].groupId);
+    expect(board.cards).toHaveLength(2);
+    press('x');
+    expect(board.drawings).toHaveLength(1);
+    expect(board.cards).toHaveLength(1);
+    press('z');
+    expect(board.drawings).toHaveLength(2);
+    expect(board.cards).toHaveLength(2);
+    press('z');
+    expect(board.drawings).toHaveLength(1);
+    expect(board.cards).toHaveLength(1);
+  });
 
   it('tool commands enter drawing mode and keep the picker and eraser cursor in sync', () => {
     const { renderer } = setup([]);

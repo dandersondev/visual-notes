@@ -584,6 +584,7 @@ body.theme-dark {
 
 .visual-notes-card-resize-handle {
   position: absolute;
+  touch-action: none;
   width: 14px;
   height: 14px;
   border-radius: 3px;
@@ -611,6 +612,48 @@ body.theme-dark {
 .visual-notes-card-resize-handle--ne { top: 0;    right: 0; cursor: ne-resize; }
 .visual-notes-card-resize-handle--sw { bottom: 0; left: 0;  cursor: sw-resize; }
 .visual-notes-card-resize-handle--se { bottom: 0; right: 0; cursor: se-resize; }
+
+/* Edge strips sit inside clipped cards. Corners and visible connection
+   pins sit above them and keep their existing hit targets. */
+.visual-notes-card-resize-handle.visual-notes-resize-edge {
+  z-index: 9;
+  border-radius: 0;
+}
+.visual-notes-resize-edge.visual-notes-card-resize-handle::after,
+.visual-notes-resize-edge.visual-notes-drawing-resize-handle::after { content: none; }
+.visual-notes-drawing-resize-handle.visual-notes-resize-edge { touch-action: none; }
+.visual-notes-drawing-resize-handle.visual-notes-drawing-resize-handle--n,
+.visual-notes-drawing-resize-handle.visual-notes-drawing-resize-handle--s,
+.visual-notes-card-resize-handle--n,
+.visual-notes-card-resize-handle--s {
+  left: 14px;
+  right: 14px;
+  width: auto;
+  height: 7px;
+  cursor: ns-resize;
+}
+.visual-notes-drawing-resize-handle.visual-notes-drawing-resize-handle--e,
+.visual-notes-drawing-resize-handle.visual-notes-drawing-resize-handle--w,
+.visual-notes-card-resize-handle--e,
+.visual-notes-card-resize-handle--w {
+  top: 14px;
+  bottom: 14px;
+  height: auto;
+  width: 7px;
+  cursor: ew-resize;
+}
+.visual-notes-card-resize-handle--n { top: 0; }
+.visual-notes-card-resize-handle--s { bottom: 0; }
+.visual-notes-card-resize-handle--e { right: 0; }
+.visual-notes-card-resize-handle--w { left: 0; }
+.visual-notes-drawing-resize-handle--n { top: -4px; }
+.visual-notes-drawing-resize-handle--s { bottom: -4px; }
+.visual-notes-drawing-resize-handle--e { right: -4px; }
+.visual-notes-drawing-resize-handle--w { left: -4px; }
+.visual-notes-canvas-outer.is-pen-mode .visual-notes-resize-edge,
+.visual-notes-canvas-outer.is-connect-mode .visual-notes-resize-edge {
+  pointer-events: none;
+}
 
 .visual-notes-freeform-sticky-card .visual-notes-card-resize-handle--nw,
 .visual-notes-freeform-sticky-card .visual-notes-card-resize-handle--sw { cursor: w-resize; }
@@ -6685,6 +6728,7 @@ input.visual-notes-accent-pop-hex {
 .visual-notes-column-stack {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   overflow-x: hidden;
   padding: 12px;
   margin: 0 10px 10px;
@@ -6719,6 +6763,33 @@ input.visual-notes-accent-pop-hex {
 }
 .visual-notes-column-child:active { cursor: grabbing; }
 .visual-notes-column-child.is-dragging { opacity: 0.35; }
+
+.visual-notes-column-child.visual-notes-freeform-text-card {
+  width: auto;
+  height: auto;
+}
+
+.visual-notes-column-child .visual-notes-text-body,
+.visual-notes-column-child .visual-notes-text-editor {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.visual-notes-column-child .visual-notes-sticky-inner,
+.visual-notes-column-child .visual-notes-checklist-list {
+  flex: none;
+}
+
+.visual-notes-column-child.visual-notes-freeform-callout-card {
+  flex-direction: row;
+}
+
+/* A manually sized Note on the canvas (including inside a group frame)
+   keeps its chosen height, with the text accessible inside it. */
+.visual-notes-freeform-card.is-blank-card > .visual-notes-sticky-inner {
+  overflow-y: auto;
+  min-height: 0;
+}
 
 /* Every other child kind paints its own card background (checklist,
    sticky, image frame, etc.) — a bare Tile normally doesn't, since on the
@@ -6774,11 +6845,6 @@ input.visual-notes-accent-pop-hex {
   position: relative;
   top: 6px;
 }
-
-/* Children reuse the exact same per-kind render functions as top-level
-   cards, which append their own resize handles — hidden here since a
-   column child auto-fits the stack rather than being manually resized. */
-.visual-notes-column-child .visual-notes-card-resize-handle { display: none; }
 
 /* A real clone of the child's own DOM (see startColumnChildDrag) rather
    than a flat placeholder box — .visual-notes-column-child already supplies
@@ -8584,4 +8650,11 @@ body.visual-notes-board-open .notice-container {
 :is(.visual-notes-checklist-item, .visual-notes-kanban-item, .visual-notes-column-child):hover > .visual-notes-connection-handle.is-mid {
   opacity: 1;
   pointer-events: auto;
+}
+
+.visual-notes-menu-shortcut {
+  float: inline-end;
+  margin-inline-start: 2em;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
 }

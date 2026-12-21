@@ -617,7 +617,7 @@ export interface CalendarCard extends BaseCard {
 // on its own), but kept on the type since these are otherwise ordinary
 // cards reusing the exact same render/edit code as their top-level form.
 export type ColumnChildCard =
-  | TileCard | StickyCard | ChecklistCard | TableCard
+  | TileCard | StickyCard | TextCard | ChecklistCard | TableCard
   | ImageCard | AudioCard | VideoCard | NoteLinkCard | BookmarkCard | SwatchCard | FileCard | CalloutCard;
 
 // A native-Canvas-style group frame: purely spatial, like Obsidian's own

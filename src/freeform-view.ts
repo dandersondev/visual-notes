@@ -394,6 +394,8 @@ export class FreeformRenderer extends Component {
         new Notice(`Visual Notes: couldn't save "${this.file.basename}" — ${reason}. Your changes are still on screen; try again or check the console.`, 10000);
       },
     );
+    // The window and host container survive canvas re-renders.
+    this.bindEditEvents();
     // Heals nested-board chip paths live when a linked board is renamed or
     // moved while this board is open. Registered here rather than render()
     // — onVaultRename re-renders, so registering there would stack a
@@ -515,6 +517,7 @@ export class FreeformRenderer extends Component {
   }
 
   async destroy(): Promise<void> {
+    this.cancelActiveCardDrag?.();
     await this.finishVoiceMemos();
     await this.flushCollaborationSync();
     await this.stopCollaboration();

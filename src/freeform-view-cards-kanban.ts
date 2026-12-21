@@ -286,7 +286,7 @@ export const cardsKanbanMethods = {
       }
     };
     const commit = () => {
-      if (cancelled) { restoreTitle(original || undefined); return; }
+      if (cancelled || input.value.trim() === original) { restoreTitle(original || undefined); return; }
       const val = input.value.trim();
       this.pushUndo();
       card.title = val || undefined;
@@ -295,9 +295,11 @@ export const cardsKanbanMethods = {
     };
 
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
-      else if (e.key === 'Escape') { e.preventDefault(); cancelled = true; input.blur(); }
       e.stopPropagation();
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+      e.preventDefault();
+      cancelled = e.key === 'Escape';
+      this.outer.focus({ preventScroll: true });
     });
     input.addEventListener('blur', commit);
     window.requestAnimationFrame(() => { input.focus(); input.select(); });
@@ -560,16 +562,18 @@ export const cardsKanbanMethods = {
       else { titleEl.addClass('visual-notes-kanban-title-empty'); titleEl.setText('Untitled board'); }
     };
     const commit = () => {
-      if (cancelled) { restore(original || undefined); return; }
+      if (cancelled || input.value.trim() === original) { restore(original || undefined); return; }
       this.pushUndo();
       card.title = input.value.trim() || undefined;
       restore(card.title);
       this.scheduleSave();
     };
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
-      else if (e.key === 'Escape') { e.preventDefault(); cancelled = true; input.blur(); }
       e.stopPropagation();
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+      e.preventDefault();
+      cancelled = e.key === 'Escape';
+      this.outer.focus({ preventScroll: true });
     });
     input.addEventListener('blur', commit);
     window.requestAnimationFrame(() => { input.focus(); input.select(); });
@@ -591,16 +595,18 @@ export const cardsKanbanMethods = {
       else { titleEl.addClass('visual-notes-kanban-title-empty'); titleEl.setText('Untitled'); }
     };
     const commit = () => {
-      if (cancelled) { restore(original || undefined); return; }
+      if (cancelled || input.value.trim() === original) { restore(original || undefined); return; }
       this.pushUndo();
       column.title = input.value.trim() || undefined;
       restore(column.title);
       this.scheduleSave();
     };
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
-      else if (e.key === 'Escape') { e.preventDefault(); cancelled = true; input.blur(); }
       e.stopPropagation();
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+      e.preventDefault();
+      cancelled = e.key === 'Escape';
+      this.outer.focus({ preventScroll: true });
     });
     input.addEventListener('blur', commit);
     window.requestAnimationFrame(() => { input.focus(); input.select(); });

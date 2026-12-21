@@ -28,7 +28,7 @@ import { collectExportLinks, exportImageSources, prepareYouTubeExport } from './
 import { preparePdfExport } from './export-pdf-previews';
 import { capturePdfDetails } from './export-pdf-details';
 import {
-  TILE_DEFAULT_W, TILE_DEFAULT_H, STICKY_DEFAULT_W,
+  shortcutTitle, TILE_DEFAULT_W, TILE_DEFAULT_H, STICKY_DEFAULT_W,
   BOOKMARK_DEFAULT_W,
   SWATCH_DEFAULT_W,
   KANBAN_COLORS,
@@ -559,9 +559,9 @@ export const overlaysMethods = {
     }));
     menu.addSeparator();
 
-    menu.addItem(i => i.setTitle('Copy').setIcon('copy').onClick(() => this.copySelection()));
-    menu.addItem(i => i.setTitle('Cut').setIcon('scissors').onClick(() => this.copySelection(true)));
-    menu.addItem(i => i.setTitle('Duplicate').setIcon('copy-plus').onClick(() => this.duplicateSelected()));
+    menu.addItem(i => i.setTitle(shortcutTitle('Copy', 'C')).setIcon('copy').onClick(() => this.copySelection()));
+    menu.addItem(i => i.setTitle(shortcutTitle('Cut', 'X')).setIcon('scissors').onClick(() => this.copySelection(true)));
+    menu.addItem(i => i.setTitle(shortcutTitle('Duplicate', 'D')).setIcon('copy-plus').onClick(() => this.duplicateSelected()));
     menu.addItem(i => i.setTitle('Archive').setIcon('archive').onClick(() => this.archiveSelected()));
     if (this.selection.getIds().length > 1) {
       menu.addItem(i => i.setTitle('Group selection').setIcon('frame').onClick(() => this.groupSelected()));
@@ -592,7 +592,7 @@ export const overlaysMethods = {
       this.scheduleSave();
     }));
     menu.addSeparator();
-    menu.addItem(i => i.setTitle('Delete').setIcon('trash').onClick(() => this.deleteSelected()));
+    menu.addItem(i => i.setTitle(shortcutTitle('Delete', 'Delete')).setIcon('trash').onClick(() => this.deleteSelected()));
   },
 
   renderToolbar(this: FreeformRenderer): void {
@@ -975,7 +975,7 @@ export const overlaysMethods = {
     this.zoomPill.addEventListener('click', () => { this.vp = { x: 0, y: 0, zoom: 1 }; this.applyViewport(); this.scheduleSave(); });
 
     this.snapToggleBtn = this.container.createDiv('visual-notes-snap-toggle-btn');
-    this.snapToggleBtn.setAttribute('title', 'Toggle snap to grid');
+    this.snapToggleBtn.setAttribute('title', `Toggle snap to grid. Hold ${Platform.isMacOS ? 'Option' : 'Alt'} while dragging to move freely.`);
     setIcon(this.snapToggleBtn, 'magnet');
     this.snapToggleBtn.toggleClass('is-active', this.snapToGridEnabled);
     this.snapToggleBtn.addEventListener('click', () => this.toggleSnapToGrid());

@@ -1,4 +1,4 @@
-import { nestedEndpoints, remapNestedEndpoints } from './connection-endpoints';
+import { nestedEndpoints } from './connection-endpoints';
 import {
   TFile, TFolder, Notice, setIcon,
 } from 'obsidian';
@@ -53,7 +53,7 @@ import {
   CHECKERS_DEFAULT_W, CHECKERS_DEFAULT_H,
   STORYBOARD_DEFAULT_W, STORYBOARD_DEFAULT_H,
   DRAG_THRESHOLD, IMAGE_EXTS, CONN_COLOR_PRESETS,
-  isTypingElement, ARROW_NUDGE, NUDGE_FINE, NUDGE_COARSE, isInEdgeSwipeZone, NATIVE_DROP_GRACE_MS,
+  shortcutTitle, isTypingElement, ARROW_NUDGE, NUDGE_FINE, NUDGE_COARSE, isInEdgeSwipeZone, NATIVE_DROP_GRACE_MS,
   isColumnChildKind,
   AppWithPrivateAPIs, DragManager, SupportedCard, cardMinSize,
   isValidURL, openExternalUrl,
@@ -66,6 +66,7 @@ import type { FreeformRenderer } from './freeform-view';
 declare module './freeform-view' {
   interface FreeformRenderer {
     disposeCardResources(id: string): void;
+    bindEditEvents(): void;
     bindCanvasEvents(): void;
     isPanButton(button: number): boolean;
     dropVaultDraggableAt(draggable: DragManager['draggable'], clientX: number, clientY: number): Promise<boolean>;
@@ -88,7 +89,6 @@ declare module './freeform-view' {
     centerPos(w: number, h: number): { x: number; y: number };
     alignCards(mode: 'left' | 'center-h' | 'right' | 'top' | 'middle-v' | 'bottom' | 'distribute-h' | 'distribute-v'): void;
     deleteSelected(): void;
-    duplicateSelected(): void;
     activateTool(name: string, btn: HTMLElement): void;
     clearPendingTool(): void;
     placePendingTool(cx: number, cy: number): void;
@@ -113,8 +113,9 @@ declare module './freeform-view' {
     isNearGroup(groupId: string, point: { x: number; y: number }, threshold: number): boolean;
     renderDrawingBox(groupId: string, bbox: { minX: number; minY: number; maxX: number; maxY: number }): void;
     removeDrawingBox(): void;
-    startDrawingResize(e: PointerEvent, groupId: string, corner: 'nw' | 'ne' | 'sw' | 'se'): void;
+    startDrawingResize(e: PointerEvent, groupId: string, direction: ResizeDirection): void;
     deleteSelectedDrawing(): void;
+    removeSelectedDrawings(): void;
     rerenderGroup(groupId: string): void;
     showDrawingMenu(e: MouseEvent, groupIds: string[]): void;
     startInkStroke(startEvent: PointerEvent): void;
@@ -228,6 +229,9 @@ function connAnchors(conn: Connection): [Anchor | null, Anchor | null] {
   ];
 }
 
+const RESIZE_DIRECTIONS = ['nw', 'ne', 'sw', 'se', 'n', 'e', 's', 'w'] as const;
+type ResizeDirection = typeof RESIZE_DIRECTIONS[number];
+
 export const canvasMethods = {
   disposeCardResources(this: FreeformRenderer, id: string): void {
     this.pruneVoiceMemos();
@@ -237,6 +241,82 @@ export const canvasMethods = {
     this.textCardResizeObs.delete(id);
     this.stickyCardResizeObs.get(id)?.disconnect();
     this.stickyCardResizeObs.delete(id);
+  },
+
+  bindEditEvents(this: FreeformRenderer): void {
+    // Obsidian can consume edit shortcuts before document bubble listeners
+    // run. Only intercept commands owned by this board, before host hotkeys.
+    const doc = this.container.ownerDocument;
+    const ownsEditEvent = (e: Event): boolean => {
+      const target = e.target as Node | null;
+      return !e.defaultPrevented && !!target?.instanceOf(Element) && this.container.contains(target)
+        && !isTypingElement(target) && !isTypingElement(doc.activeElement)
+        && !doc.querySelector('.modal-container');
+    };
+    this.registerDomEvent(doc.defaultView ?? activeWindow, 'keydown', e => {
+      if (e.isComposing || e.altKey || !ownsEditEvent(e)) return;
+      const key = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      let action: () => void;
+      if (!mod && !e.shiftKey && (key === 'delete' || key === 'backspace')) {
+        if (!this.selection.isEmpty() || this.marqueeConnectionIds.size) action = () => this.deleteSelected();
+        else if (this.selectedConnectionId) action = () => this.deleteSelectedConnection();
+        else if (this.selectedDrawingIds.size) action = () => this.deleteSelectedDrawing();
+        else return;
+      } else if (mod && key === 'z') {
+        action = e.shiftKey ? () => this.redo() : () => this.undo();
+      } else if (mod && !e.shiftKey && key === 'y') {
+        action = () => this.redo();
+      } else if (mod && !e.shiftKey && key === 'd' && (!this.selection.isEmpty() || this.selectedDrawingIds.size)) {
+        action = () => this.duplicateSelected();
+      } else if (mod && !e.shiftKey && (key === 'c' || key === 'x')) {
+        if (this.selection.isEmpty() && !this.selectedDrawingIds.size) return;
+        action = () => this.copySelection(key === 'x');
+      } else if (mod && !e.shiftKey && key === 'v') {
+        // Keep the native paste event so external text and images still win.
+        e.stopPropagation();
+        return;
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+      action();
+    }, true);
+
+    // Clipboard paste
+    this.registerDomEvent(this.container, 'paste', (e) => { void (async () => {
+      if (!ownsEditEvent(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const data = e.clipboardData; if (!data) return;
+      // Cards copied from a Visual Notes board (this one or another
+      // window's) — checked first so our own marker JSON is never mistaken
+      // for a plain text paste and turned into a sticky note.
+      const raw = data.getData('text/plain').trim();
+      const copied = raw ? this.readBundleFromText(raw) : null;
+      if (copied) { this.pasteBundleAt(copied); return; }
+      // Image?
+      for (const item of Array.from(data.items)) {
+        if (item.type.startsWith('image/')) {
+          const f = item.getAsFile(); if (f) { await this.handlePastedImage(f); return; }
+        }
+      }
+      // Text?
+      const text = raw;
+      // Nothing usable on the system clipboard: fall back to the in-session
+      // copy, which is all there is when writing to the system clipboard
+      // was unavailable or denied.
+      if (!text) { this.pasteFromClipboard(); return; }
+      if (isValidURL(text) && isGoogleMapsUrl(text)) {
+        const { x, y } = this.centerPos(MAP_DEFAULT_W, MAP_DEFAULT_H);
+        this.createMapCard(x, y, text);
+      } else if (isValidURL(text)) {
+        const { x, y } = this.centerPos(BOOKMARK_DEFAULT_W, BOOKMARK_DEFAULT_H);
+        this.createBookmarkCard(x, y, text);
+      } else {
+        const { x, y } = this.centerPos(STICKY_DEFAULT_W, STICKY_DEFAULT_H);
+        this.addStickyAt(x, y, text);
+      }
+    })(); });
   },
 
   bindCanvasEvents(this: FreeformRenderer): void {
@@ -273,6 +353,16 @@ export const canvasMethods = {
     }, { passive: true });
 
     this.outer.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) {
+        // Native scrolling handles trackpad inertia and chaining from a
+        // nested preview into its column. Keep zoom available everywhere.
+        const target = e.target as HTMLElement;
+        const pane = target.closest('.visual-notes-notelink-preview, .visual-notes-table-grid, .visual-notes-checklist-list, .is-blank-card > .visual-notes-sticky-inner');
+        const stack = target.closest('.visual-notes-column-stack');
+        if (pane && ((e.deltaY && pane.scrollHeight > pane.clientHeight)
+          || (e.deltaX && pane.scrollWidth > pane.clientWidth))) return;
+        if (e.deltaY && stack && stack.scrollHeight > stack.clientHeight) return;
+      }
       e.preventDefault();
       const rect = this.outer.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) {
@@ -387,35 +477,9 @@ export const canvasMethods = {
       if (this.penModeActive && !isTypingElement(activeDocument.activeElement) && (e.key === 'Escape' || e.key === 'Enter')) {
         e.preventDefault(); this.exitPenMode(); return;
       }
-      // The board's other shortcuts (undo/redo, delete, select-all,
-      // duplicate, group, Escape-to-clear-selection…) live in onKeyDown,
-      // which used to be wired as a keydown listener on `.outer` alone —
-      // that silently broke the moment focus left the canvas element
-      // itself, e.g. after clicking any toolbar or pen-picker button
-      // (both live outside `.outer`, as siblings under `.container`):
-      // reported as undo/redo doing nothing until you clicked back into
-      // empty canvas space to refocus it. Routing through here instead,
-      // gated on focus being anywhere within this board specifically (not
-      // just the canvas, but not some *other* board/pane sharing the same
-      // document either), fixes that for all of them at once. e.target
-      // (what the key event actually fired on) rather than
-      // activeDocument.activeElement — the two always agree for a real
-      // keypress, but target is what's actually available here.
       this.onKeyDown(e);
 
-      // The shortcuts below used to carry their own, much stricter gate:
-      // `activeDocument.activeElement === this.outer`, i.e. the canvas
-      // element itself had to hold focus. That is the very bug the comment
-      // above describes, left unfixed on these four — they died the moment
-      // focus moved anywhere else and came back when you clicked empty
-      // canvas, which is how it was reported: "space bar and arrow keys
-      // stop working randomly, and start working the same way".
-      //
-      // Clicking a card, a toolbar button or (with native controls) a video
-      // all move focus off `.outer`, so in practice these worked only until
-      // you touched anything. The gate that was actually wanted is the one
-      // onKeyDown uses: somewhere inside this board, and not typing.
-      if (!withinBoard || isTypingElement(activeDocument.activeElement)) return;
+      if (isTypingElement(activeDocument.activeElement)) return;
 
       if (e.code === 'Space') {
         e.preventDefault(); this.spaceDown = true;
@@ -480,6 +544,7 @@ export const canvasMethods = {
       const isBackground = target === this.outer || target === this.inner;
       if (!isBackground) return;
       this.closeFab();
+      if (e.button === 0) this.outer.focus({ preventScroll: true });
       if (this.penModeActive) {
         if (e.button !== 0) return;
         e.preventDefault();
@@ -607,7 +672,7 @@ export const canvasMethods = {
       menu.addItem(i => i.setTitle('Templates').setIcon('layout-template').onClick(() =>
         this.showGroupTemplateMenu(e, cp.x, cp.y)));
       if (this.hasClipboardBundle()) {
-        menu.addItem(i => i.setTitle('Paste').setIcon('clipboard-paste').onClick(() =>
+        menu.addItem(i => i.setTitle(shortcutTitle('Paste', 'V')).setIcon('clipboard-paste').onClick(() =>
           this.pasteFromClipboard(cp.x, cp.y)));
       }
 
@@ -630,43 +695,6 @@ export const canvasMethods = {
       }
       menu.showAtMouseEvent(e);
     });
-
-    // Clipboard paste
-    this.outer.addEventListener('paste', (e) => { void (async () => {
-      const active = activeDocument.activeElement;
-      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
-        || (active instanceof HTMLElement && active.getAttribute('contenteditable'))) return;
-      e.preventDefault();
-      const data = e.clipboardData; if (!data) return;
-      // Cards copied from a Visual Notes board (this one or another
-      // window's) — checked first so our own marker JSON is never mistaken
-      // for a plain text paste and turned into a sticky note.
-      const raw = data.getData('text/plain').trim();
-      const copied = raw ? this.readBundleFromText(raw) : null;
-      if (copied) { this.pasteBundleAt(copied); return; }
-      // Image?
-      for (const item of Array.from(data.items)) {
-        if (item.type.startsWith('image/')) {
-          const f = item.getAsFile(); if (f) { await this.handlePastedImage(f); return; }
-        }
-      }
-      // Text?
-      const text = raw;
-      // Nothing usable on the system clipboard: fall back to the in-session
-      // copy, which is all there is when writing to the system clipboard
-      // was unavailable or denied.
-      if (!text) { this.pasteFromClipboard(); return; }
-      if (isValidURL(text) && isGoogleMapsUrl(text)) {
-        const { x, y } = this.centerPos(MAP_DEFAULT_W, MAP_DEFAULT_H);
-        this.createMapCard(x, y, text);
-      } else if (isValidURL(text)) {
-        const { x, y } = this.centerPos(BOOKMARK_DEFAULT_W, BOOKMARK_DEFAULT_H);
-        this.createBookmarkCard(x, y, text);
-      } else {
-        const { x, y } = this.centerPos(STICKY_DEFAULT_W, STICKY_DEFAULT_H);
-        this.addStickyAt(x, y, text);
-      }
-    })(); });
 
     // Drag-and-drop from Finder or vault sidebar
     this.outer.addEventListener('dragover', (e) => {
@@ -1092,7 +1120,7 @@ export const canvasMethods = {
   },
 
   // Single delegated listener set on the canvas content container instead
-  // of one pointerdown/dblclick/contextmenu (+ 4 resize-handle pointerdowns)
+  // of one pointerdown/dblclick/contextmenu (+ resize-handle pointerdowns)
   // per card — with hundreds of cards that's thousands of idle listeners.
   // Resolving the card via closest()/dataset on each event keeps identical
   // behavior at a fraction of the standing listener count, and as a side
@@ -1171,21 +1199,13 @@ export const canvasMethods = {
       // on in onUp, once it's known whether this turned into a drag.
       const onYouTubeOverlay = !!target.closest('.visual-notes-bookmark-youtube-overlay');
 
-
-      // Skip preventDefault anywhere in a kanban/column header or board
-      // titlebar — not just the title text itself — so a double-click
-      // there still produces a real dblclick event (drag still works via
-      // capture, further down, which doesn't depend on preventDefault at
-      // all). preventDefault() on pointerdown suppresses the browser's own
-      // compatibility mousedown/click/dblclick for that same press, for
-      // every pointer type — the same mechanism that broke the kanban
-      // board's add-item/add-column buttons before they got their own
-      // pointerdown-stopPropagation guards. Titles used to be the only
-      // exemption, which left the header's own background (surrounding the
-      // title, incl. the whole "Untitled" placeholder's dim padding) still
-      // swallowing every click.
-      const isKanbanHeaderArea = (card.kind === 'kanban-column' || card.kind === 'kanban-board' || card.kind === 'column')
-        && !!target.closest('.visual-notes-kanban-header, .visual-notes-kanban-board-titlebar, .visual-notes-column-header');
+      // Capturing on the card retargets click and dblclick away from the
+      // child that owns the editor. Keep that target until a real drag.
+      const editTarget = target.closest(
+        '.visual-notes-column-header, .visual-notes-kanban-header, .visual-notes-kanban-board-titlebar, '
+        + '.visual-notes-dataview-title, .visual-notes-storyboard-card-title, .visual-notes-storyboard-preview, '
+        + '.visual-notes-notelink-preview, .visual-notes-tile-label, .visual-notes-tile-subtitle',
+      );
 
       // A video's own controls are drawn by the browser inside a shadow root
       // we cannot hit-test, and their height changes with the video's width
@@ -1204,10 +1224,8 @@ export const canvasMethods = {
       const onVideo = target.instanceOf(HTMLVideoElement);
 
       e.stopPropagation();
-      // preventDefault suppresses the compatibility mouse events the video's
-      // controls are driven by, so it has to be skipped for the same reason
-      // the kanban header skips it.
-      if (!isKanbanHeaderArea && !onVideo) e.preventDefault();
+      const deferCapture = onVideo || !!editTarget;
+      if (!deferCapture) e.preventDefault();
 
       // Cancelling pointerdown also cancels the browser's focus change.
       // Give card selection keyboard focus so Delete/Backspace do not stay
@@ -1240,27 +1258,16 @@ export const canvasMethods = {
       // card on every pointermove frame during the drag.
       const dragCardsById = new Map<string, SupportedCard>();
       const captureId = e.pointerId;
-      // Captured immediately (not gated behind the drag-threshold check
-      // below) so pointerup/pointercancel are guaranteed to reach `el`
-      // wherever the button is released. Without this, a small below-
-      // threshold nudge that ends off the card leaves onUp never firing —
-      // its pointermove/pointerup listeners stay attached, and the next
-      // plain hover over the card (pointermove fires on hover regardless
-      // of button state) replays into the stale onMove and starts a
-      // "drag" with no button held at all.
-      //
-      // The exception is a press on a video: capture retargets every later
-      // pointer event at `el`, so the controls would never see the release
-      // and no button would ever fire. There it is deferred until the drag
-      // actually engages, and document-level listeners below stand in for the
-      // guarantee capture would otherwise give.
+      // Until capture, track movement and release even outside the card.
+      // Otherwise a small nudge off the title can leave a stale drag live.
+      const dragDocument = el.ownerDocument;
       let captured = false;
       const takeCapture = () => {
         if (captured) return;
         el.setPointerCapture(captureId);
         captured = true;
       };
-      if (!onVideo) takeCapture();
+      if (!deferCapture) takeCapture();
       for (const id of this.selection.getIds()) {
         const c = this.board.cards.find(c => c.id === id);
         if (c) { startPos.set(id, { x: c.x ?? 0, y: c.y ?? 0 }); dragCardsById.set(id, c); }
@@ -1352,6 +1359,7 @@ export const canvasMethods = {
       // the actual (expensive) work using whatever the latest position was
       // by the time the frame is ready to paint.
       let latestX = sc.x, latestY = sc.y;
+      let bypassSnap = e.altKey;
       let moveFrameId = 0;
       let moveFramePending = false;
       const flushMoveFrame = () => {
@@ -1361,7 +1369,9 @@ export const canvasMethods = {
         // move every other selected card by that same snapped delta —
         // snapping each card's absolute position independently would drift
         // a multi-card selection out of its original relative layout.
-        const anchorStart = startPos.get(card.id);
+        // Alt bypasses even the fine 4px rounding. Always work from the
+        // starting geometry so switching modes never accumulates drift.
+        const anchorStart = bypassSnap ? undefined : startPos.get(card.id);
         const moveDx = anchorStart ? this.applySnap(anchorStart.x + dx / this.vp.zoom) - anchorStart.x : dx / this.vp.zoom;
         const moveDy = anchorStart ? this.applySnap(anchorStart.y + dy / this.vp.zoom) - anchorStart.y : dy / this.vp.zoom;
         for (const [id, start] of startPos) {
@@ -1394,6 +1404,17 @@ export const canvasMethods = {
         this.contextBar?.reposition();
       };
 
+      const queueMoveFrame = () => {
+        if (moveFramePending) return;
+        moveFramePending = true;
+        moveFrameId = window.requestAnimationFrame(flushMoveFrame);
+      };
+      // Reposition even when the pointer is stationary as Alt changes.
+      const onAlt = (key: KeyboardEvent) => {
+        if (key.key !== 'Alt' || key.repeat) return;
+        bypassSnap = key.type === 'keydown';
+        queueMoveFrame();
+      };
       const onMove = (e: PointerEvent) => {
         // Only the finger that started this drag may move it. Pointer capture
         // is per-pointerId, so a *second* touch landing on the same card still
@@ -1415,10 +1436,9 @@ export const canvasMethods = {
         if (!dragMoved) {
           if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
           dragMoved = true;
-          // No-op unless this press began on a video, where capture was held
-          // back so the controls could work. From here it is a real drag, so
-          // the usual guarantees are wanted.
           takeCapture();
+          dragDocument.addEventListener('keydown', onAlt, true);
+          dragDocument.addEventListener('keyup', onAlt, true);
           this.pushUndo();
           startLift();
         }
@@ -1433,10 +1453,8 @@ export const canvasMethods = {
         lastMoveX = e.clientX; lastMoveY = e.clientY; lastMoveT = now;
 
         latestX = e.clientX; latestY = e.clientY;
-        if (!moveFramePending) {
-          moveFramePending = true;
-          moveFrameId = window.requestAnimationFrame(flushMoveFrame);
-        }
+        bypassSnap = e.altKey;
+        queueMoveFrame();
       };
       // `cancelled` says this drag was abandoned rather than released — see
       // cancelActiveCardDrag, which is the one caller that has no event of its
@@ -1469,12 +1487,14 @@ export const canvasMethods = {
         // are distrusted, never the movement itself.
         const released = !cancelled && ue.type !== 'pointercancel';
         this.cancelActiveCardDrag = null;
+        dragDocument.removeEventListener('keydown', onAlt, true);
+        dragDocument.removeEventListener('keyup', onAlt, true);
         el.removeEventListener('pointermove', onMove);
         el.removeEventListener('pointerup', onUp);
         el.removeEventListener('pointercancel', onUp);
-        // Harmless when they were never added (the non-video path).
-        activeDocument.removeEventListener('pointerup', onUp);
-        activeDocument.removeEventListener('pointercancel', onUp);
+        dragDocument.removeEventListener('pointermove', onMove, true);
+        dragDocument.removeEventListener('pointerup', onUp, true);
+        dragDocument.removeEventListener('pointercancel', onUp, true);
         // The pending frame is unscheduled and flushed by hand, so it can
         // neither be lost nor fire after the drag is over. A release refines
         // it with the release coordinates, landing the card exactly under the
@@ -1482,9 +1502,11 @@ export const canvasMethods = {
         // worthless, so it flushes at the last position a pointermove
         // actually reported. Overwriting with them regardless is what threw
         // the card off the board.
-        if (moveFramePending) {
-          window.cancelAnimationFrame(moveFrameId);
-          if (released) { latestX = ue.clientX; latestY = ue.clientY; }
+        const releaseChanged = released && dragMoved
+          && (bypassSnap !== ue.altKey || latestX !== ue.clientX || latestY !== ue.clientY);
+        if (moveFramePending || releaseChanged) {
+          if (moveFramePending) window.cancelAnimationFrame(moveFrameId);
+          if (released) { latestX = ue.clientX; latestY = ue.clientY; bypassSnap = ue.altKey; }
           flushMoveFrame();
         }
         if (hoveredCardId) this.cardEls.get(hoveredCardId)?.removeClass('is-kanban-drop-target');
@@ -1501,7 +1523,7 @@ export const canvasMethods = {
         endLift(dragMoved && !absorbing);
         // Pressed the video overlay and let go without dragging — that's the
         // "Click to play or pause" the overlay's tooltip promises.
-        if (onYouTubeOverlay && !dragMoved) toggleYouTubePlayback(el);
+        if (released && onYouTubeOverlay && !dragMoved) toggleYouTubePlayback(el);
         // A video that was actually dragged must not also be toggled: the
         // browser still emits a click at the end of the gesture, and its
         // default action on a video is play/pause, so repositioning a card
@@ -1509,7 +1531,7 @@ export const canvasMethods = {
         // it can reach the element. The timeout is for the case where no click
         // follows at all (a drag released off the card), so the listener can't
         // outlive the gesture and eat an unrelated one.
-        if (onVideo && dragMoved) {
+        if (released && onVideo && dragMoved) {
           const swallowClick = (ce: Event) => { ce.stopPropagation(); ce.preventDefault(); };
           activeDocument.addEventListener('click', swallowClick, { capture: true, once: true });
           window.setTimeout(() => activeDocument.removeEventListener('click', swallowClick, true), 0);
@@ -1585,9 +1607,15 @@ export const canvasMethods = {
         }
         if (dragMoved) this.scheduleSave();
       };
-      el.addEventListener('pointermove', onMove);
-      el.addEventListener('pointerup', onUp);
-      el.addEventListener('pointercancel', onUp);
+      if (deferCapture) {
+        dragDocument.addEventListener('pointermove', onMove, true);
+        dragDocument.addEventListener('pointerup', onUp, true);
+        dragDocument.addEventListener('pointercancel', onUp, true);
+      } else {
+        el.addEventListener('pointermove', onMove);
+        el.addEventListener('pointerup', onUp);
+        el.addEventListener('pointercancel', onUp);
+      }
       // A second finger means this stopped being a drag and became a pinch.
       // The marquee and the one-finger pan have always stood down for that
       // (see the touchstart handler); the card drag never did, so a pinch
@@ -1596,23 +1624,12 @@ export const canvasMethods = {
       this.cancelActiveCardDrag = () => {
         onUp(new PointerEvent('pointercancel', { pointerId: captureId }), true);
       };
-      if (onVideo) {
-        // Standing in for the capture that wasn't taken. Without it, a press
-        // released anywhere but over this card never reaches `el`, leaving
-        // onMove attached — and a later hover (pointermove fires on hover
-        // regardless of buttons) would replay into it and "drag" the card
-        // with nothing held down. That is the exact bug immediate capture was
-        // introduced to prevent, so the deferral has to answer for it too.
-        // `el` sees the release first and detaches these before the event
-        // reaches the document, so onUp still runs exactly once.
-        activeDocument.addEventListener('pointerup', onUp);
-        activeDocument.addEventListener('pointercancel', onUp);
-      }
     });
 
     this.inner.addEventListener('dblclick', (e) => { void (async () => {
       if (this.penModeActive) return;
       const target = e.target as HTMLElement;
+      if (target.closest('.visual-notes-card-resize-handle')) return;
       const el = target.closest<HTMLElement>('.visual-notes-freeform-card');
       if (!el) return;
       const card = this.board.cards.find(c => c.id === el.dataset.id);
@@ -1653,6 +1670,7 @@ export const canvasMethods = {
       const card = this.board.cards.find(c => c.id === el.dataset.id);
       if (!card) return;
       e.preventDefault(); e.stopPropagation();
+      this.outer.focus({ preventScroll: true });
       if (!this.selection.has(card.id)) { this.selection.select(card.id); this.refreshSelectionVisuals(); }
       const menu = this.newMenu();
       this.populateCardMenu(menu, el, card);
@@ -1661,14 +1679,23 @@ export const canvasMethods = {
   },
 
   appendResizeHandles(this: FreeformRenderer, el: HTMLElement): void {
-    for (const corner of ['nw', 'ne', 'sw', 'se'] as const)
-      el.createDiv(`visual-notes-card-resize-handle visual-notes-card-resize-handle--${corner}`);
+    if (el.hasClass('visual-notes-column-child')) return;
+    const autoHeight = el.hasClass('visual-notes-freeform-sticky-card') && !el.hasClass('is-blank-card');
+    for (const direction of RESIZE_DIRECTIONS) {
+      if (autoHeight && (direction === 'n' || direction === 's')) continue;
+      const handle = el.createDiv(`visual-notes-card-resize-handle visual-notes-card-resize-handle--${direction}`);
+      if (direction.length === 1) handle.addClass('visual-notes-resize-edge');
+    }
   },
 
   startCardResize(this: FreeformRenderer, e: PointerEvent, handle: HTMLElement, el: HTMLElement, card: SupportedCard): void {
-    const corner = (['nw','ne','sw','se'] as const).find(c => handle.classList.contains(`visual-notes-card-resize-handle--${c}`)) ?? 'se';
+    if (e.button !== 0 || (e.pointerType === 'touch' && !e.isPrimary)) return;
+    const direction = RESIZE_DIRECTIONS.find(d => handle.hasClass(`visual-notes-card-resize-handle--${d}`));
+    if (!direction) return;
+    const horizontal = direction.includes('w') ? -1 : direction.includes('e') ? 1 : 0;
+    const vertical = direction.includes('n') ? -1 : direction.includes('s') ? 1 : 0;
 
-    e.stopPropagation(); e.preventDefault(); this.pushUndo();
+    e.stopPropagation(); e.preventDefault();
     const sc = { x: e.clientX, y: e.clientY };
     const startX = card.x ?? 0, startY = card.y ?? 0;
     const startW = card.w ?? TILE_DEFAULT_W, startH = card.h ?? TILE_DEFAULT_H;
@@ -1684,6 +1711,9 @@ export const canvasMethods = {
       imgAspect = (imgEl && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0)
         ? imgEl.naturalHeight / imgEl.naturalWidth
         : startH / startW;
+    } else if (card.kind === 'video') {
+      const video = el.querySelector('video');
+      imgAspect = video?.videoWidth && video.videoHeight ? video.videoHeight / video.videoWidth : startH / startW;
     } else if (card.kind === 'bookmark' && parseYouTubeId(card.url) && !card.youtubeHeaderShown) {
       // Headerless YouTube embed is a bare video — keep it 16:9 while
       // resizing. With the header strip shown the extra height makes a
@@ -1695,53 +1725,44 @@ export const canvasMethods = {
     // writes + connection path rebuild only need to happen once per painted
     // frame, not once per raw pointermove.
     let latestEv = e;
+    let bypassSnap = e.altKey;
     let moveFrameId = 0;
     let moveFramePending = false;
-    const applyResize = (ev: PointerEvent) => {
-      const cdx = (ev.clientX - sc.x) / this.vp.zoom;
-      const cdy = (ev.clientY - sc.y) / this.vp.zoom;
-      const wSign = (corner === 'se' || corner === 'ne') ? 1 : -1;
-      const hSign = (corner === 'se' || corner === 'sw') ? 1 : -1;
-      const newW = Math.max(minW, this.applySnap(startW + wSign * cdx));
-
+    const resizeSize = (size: number) => bypassSnap ? size : this.applySnap(size);
+    const applyResize = () => {
+      moveFramePending = false;
+      const dx = horizontal * (latestEv.clientX - sc.x) / this.vp.zoom;
+      const dy = vertical * (latestEv.clientY - sc.y) / this.vp.zoom;
+      // Leave the perpendicular dimension untouched, including off-grid sizes.
+      let width = horizontal ? Math.max(minW, resizeSize(startW + dx)) : startW;
+      let height = vertical ? Math.max(minH, resizeSize(startH + dy)) : startH;
+      const autoHeight = card.kind === 'sticky' && !card.blank;
       if (card.kind === 'text') {
-        // Scales the type rather than reflowing to a new width. Because a text
-        // card never wraps, the box grows in exact proportion to the font
-        // size, so the new size can be *computed* rather than measured — no
-        // per-frame reflow read, which is what made the first attempt at this
-        // feel like it was snapping around under the cursor.
-        const ratio = startW > 0 ? (startW + wSign * cdx) / startW : 1;
+        // Text scales by font size. Corners keep their width-driven behavior.
+        const ratio = horizontal ? (startW + dx) / startW : (startH + dy) / startH;
         const next = Math.min(TEXT_CARD_MAX_FONT, Math.max(TEXT_CARD_MIN_FONT, startFontSize * ratio));
-        const grew = next / startFontSize;
         card.fontSize = next;
-        card.w = startW * grew;
-        card.h = startH * grew;
-        // Pin the corner opposite the one being dragged.
-        card.x = corner === 'sw' || corner === 'nw' ? startX + startW - card.w : startX;
-        card.y = corner === 'nw' || corner === 'ne' ? startY + startH - card.h : startY;
-        const inner = el.querySelector<HTMLElement>('.visual-notes-text-body');
-        if (inner) inner.style.fontSize = `${next}px`;
-        el.style.left = `${card.x}px`;
-        el.style.top = `${card.y}px`;
-      } else if (card.kind === 'sticky' && !card.blank) {
-        card.w = newW;
-        if (corner === 'sw' || corner === 'nw') card.x = this.applySnap(startX + startW - newW);
-        el.style.width = `${card.w}px`;
-        el.style.left = `${card.x ?? startX}px`;
-      } else if (imgAspect !== null) {
-        card.w = newW;
-        card.h = Math.max(minH, snap(newW * imgAspect));
-        if (corner === 'sw' || corner === 'nw') card.x = this.applySnap(startX + startW - card.w);
-        if (corner === 'nw' || corner === 'ne') card.y = this.applySnap(startY + startH - card.h);
-        el.style.width = `${card.w}px`; el.style.height = `${card.h}px`;
-        el.style.left = `${card.x ?? startX}px`; el.style.top = `${card.y ?? startY}px`;
-      } else {
-        card.w = newW;
-        card.h = Math.max(minH, this.applySnap(startH + hSign * cdy));
-        if (corner === 'sw' || corner === 'nw') card.x = this.applySnap(startX + startW - card.w);
-        if (corner === 'nw' || corner === 'ne') card.y = this.applySnap(startY + startH - card.h);
-        el.style.width = `${card.w}px`; el.style.height = `${card.h}px`;
-        el.style.left = `${card.x ?? startX}px`; el.style.top = `${card.y ?? startY}px`;
+        width = startW * next / startFontSize;
+        height = startH * next / startFontSize;
+        el.querySelector<HTMLElement>('.visual-notes-text-body')?.setCssStyles({ fontSize: next + 'px' });
+      } else if (imgAspect !== null && imgAspect > 0 && Number.isFinite(imgAspect)) {
+        // Aspect-locked media scale from the grabbed axis, respecting both minima.
+        width = Math.max(minW, minH / imgAspect, horizontal ? width : height / imgAspect);
+        height = width * imgAspect;
+      }
+
+      // Anchor the opposite side exactly. For proportional edge resizing,
+      // keep the midpoint of that side stationary as the other axis grows.
+      card.w = width;
+      card.x = startX + (startW - width) * (1 - horizontal) / 2;
+      if (!autoHeight) {
+        card.h = height;
+        card.y = startY + (startH - height) * (1 - vertical) / 2;
+      }
+      el.setCssStyles({ left: card.x + 'px', top: (card.y ?? startY) + 'px' });
+      if (card.kind !== 'text') {
+        el.setCssStyles({ width: width + 'px' });
+        if (!autoHeight) el.setCssStyles({ height: height + 'px' });
       }
 
       if (card.kind === 'tile') {
@@ -1758,17 +1779,45 @@ export const canvasMethods = {
       this.updateConnectionsForCard(card.id);
       this.contextBar?.reposition(); // keeps the floating bar aligned as the card resizes
     };
-    const onMove = (ev: PointerEvent) => {
-      latestEv = ev;
+    const doc = el.ownerDocument;
+    const win = doc.defaultView ?? activeWindow;
+    const queueResize = () => {
       if (moveFramePending) return;
       moveFramePending = true;
-      moveFrameId = window.requestAnimationFrame(() => { moveFramePending = false; applyResize(latestEv); });
+      moveFrameId = win.requestAnimationFrame(applyResize);
     };
-    const onUp = () => {
+    const onAlt = (key: KeyboardEvent) => {
+      if (key.key !== 'Alt' || key.repeat) return;
+      bypassSnap = key.type === 'keydown';
+      queueResize();
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (latestEv === e) {
+        if ((!horizontal || ev.clientX === sc.x) && (!vertical || ev.clientY === sc.y)) return;
+        this.pushUndo();
+        doc.addEventListener('keydown', onAlt, true);
+        doc.addEventListener('keyup', onAlt, true);
+      }
+      latestEv = ev;
+      bypassSnap = ev.altKey;
+      queueResize();
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
       el.removeEventListener('pointercancel', onUp);
-      if (moveFramePending) { window.cancelAnimationFrame(moveFrameId); moveFramePending = false; applyResize(latestEv); }
+      el.removeEventListener('lostpointercapture', onUp);
+      doc.removeEventListener('keydown', onAlt, true);
+      doc.removeEventListener('keyup', onAlt, true);
+      if (latestEv === e) return;
+      if (moveFramePending) win.cancelAnimationFrame(moveFrameId);
+      if (ev.type === 'pointerup') {
+        latestEv = ev;
+        bypassSnap = ev.altKey;
+      }
+      applyResize();
       this.renderCardContent(el, card);
       // The drag worked from predicted sizes to avoid a layout read per frame;
       // reconcile with what the browser actually laid out, once, at the end.
@@ -1779,6 +1828,7 @@ export const canvasMethods = {
     el.addEventListener('pointermove', onMove);
     el.addEventListener('pointerup', onUp);
     el.addEventListener('pointercancel', onUp);
+    el.addEventListener('lostpointercapture', onUp);
   },
 
   // Called from docKeyDown after checking board focus and modal ownership.
@@ -1817,25 +1867,8 @@ export const canvasMethods = {
       if (this.selectedDrawingIds.size > 0) { this.deselectDrawing(); return; }
       this.selection.clear(); this.refreshSelectionVisuals(); return;
     }
-    if (e.key === 'Delete' || e.key === 'Backspace') {
-      if (!this.selection.isEmpty() || this.marqueeConnectionIds.size > 0) { e.preventDefault(); this.deleteSelected(); return; }
-      if (this.selectedConnectionId) { e.preventDefault(); this.deleteSelectedConnection(); return; }
-      if (this.selectedDrawingIds.size > 0) { e.preventDefault(); this.deleteSelectedDrawing(); return; }
-    }
     if (meta && e.key === 'a') { e.preventDefault(); for (const c of this.board.cards) this.selection.add(c.id); this.refreshSelectionVisuals(); return; }
-    if (meta && e.key === 'd') { e.preventDefault(); this.duplicateSelected(); return; }
     if (meta && e.key === 'g' && this.selection.getIds().length > 0) { e.preventDefault(); this.groupSelected(); return; }
-    if (meta && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); this.undo(); return; }
-    if (meta && !e.altKey && ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y')) { e.preventDefault(); this.redo(); return; }
-    // Copy/cut the selection. Left un-prevented when nothing is selected so
-    // a plain Cmd/Ctrl+C still reaches the OS (e.g. to copy a text
-    // selection made elsewhere in the pane). Cmd/Ctrl+V is deliberately NOT
-    // handled here — the canvas already has a `paste` listener, and pasting
-    // from both would insert everything twice; see bindCanvasEvents.
-    if (meta && !e.shiftKey && (e.key === 'c' || e.key === 'x')) {
-      if (this.selection.isEmpty() && this.selectedDrawingIds.size === 0) return;
-      e.preventDefault(); this.copySelection(e.key === 'x'); return;
-    }
     if (meta && e.shiftKey && e.key.toLowerCase() === 'c') {
       const imageCards = this.selection.getIds()
         .map(id => this.board.cards.find(c => c.id === id))
@@ -1970,8 +2003,9 @@ export const canvasMethods = {
   deleteSelected(this: FreeformRenderer): void {
     const ids = this.selection.getIds();
     const connectionIds = this.marqueeConnectionIds;
-    if (!ids.length && !connectionIds.size) return;
+    if (!ids.length && !connectionIds.size && !this.selectedDrawingIds.size) return;
     this.pushUndo();
+    if (this.selectedDrawingIds.size) this.removeSelectedDrawings();
     for (const id of ids) {
       this.board.cards = this.board.cards.filter(c => c.id !== id);
       this.cardEls.get(id)?.remove(); this.cardEls.delete(id);
@@ -1991,23 +2025,6 @@ export const canvasMethods = {
     this.refreshSelectionVisuals();
     this.refreshAllConnections();
     this.scheduleSave();
-  },
-
-  duplicateSelected(this: FreeformRenderer): void {
-    const ids = this.selection.getIds(); if (!ids.length) return;
-    this.pushUndo();
-    const maxZ = Math.max(0, ...this.board.cards.map(c => c.z ?? 0));
-    this.selection.clear(); let zOff = 1;
-    for (const id of ids) {
-      const orig = this.board.cards.find(c => c.id === id); if (!orig) continue;
-      const copy = { ...JSON.parse(JSON.stringify(orig)), id: crypto.randomUUID(), x: snap((orig.x ?? 0) + 20), y: snap((orig.y ?? 0) + 20), z: maxZ + zOff++ } as SupportedCard;
-      remapNestedEndpoints(copy, item => { item.id = crypto.randomUUID(); });
-      if (copy.kind === 'kanban-column') {
-        copy.items = copy.items.map(item => ({ ...item, done: false }));
-      }
-      this.board.cards.push(copy); this.createCardEl(copy); this.selection.add(copy.id);
-    }
-    this.refreshSelectionVisuals(); this.scheduleSave();
   },
 
   activateTool(this: FreeformRenderer, name: string, btn: HTMLElement): void {
@@ -2499,9 +2516,10 @@ export const canvasMethods = {
     box.style.top = `${bbox.minY}px`;
     box.style.width = `${Math.max(1, bbox.maxX - bbox.minX)}px`;
     box.style.height = `${Math.max(1, bbox.maxY - bbox.minY)}px`;
-    for (const corner of ['nw', 'ne', 'sw', 'se'] as const) {
-      const handle = box.createDiv(`visual-notes-drawing-resize-handle visual-notes-drawing-resize-handle--${corner}`);
-      handle.addEventListener('pointerdown', (e) => this.startDrawingResize(e, groupId, corner));
+    for (const direction of RESIZE_DIRECTIONS) {
+      const handle = box.createDiv(`visual-notes-drawing-resize-handle visual-notes-drawing-resize-handle--${direction}`);
+      if (direction.length === 1) handle.addClass('visual-notes-resize-edge');
+      handle.addEventListener('pointerdown', (e) => this.startDrawingResize(e, groupId, direction));
     }
     this.drawingBoxEl = box;
   },
@@ -2511,7 +2529,8 @@ export const canvasMethods = {
     this.drawingBoxEl = null;
   },
 
-  startDrawingResize(this: FreeformRenderer, e: PointerEvent, groupId: string, corner: 'nw' | 'ne' | 'sw' | 'se'): void {
+  startDrawingResize(this: FreeformRenderer, e: PointerEvent, groupId: string, direction: ResizeDirection): void {
+    if (e.button !== 0 || (e.pointerType === 'touch' && !e.isPrimary)) return;
     e.stopPropagation(); e.preventDefault();
     const strokes = this.groupStrokes(groupId);
     const bbox = this.computeGroupBBox(groupId);
@@ -2520,12 +2539,10 @@ export const canvasMethods = {
 
     const startPoints = strokes.map(s => s.points.map(p => ({ ...p })));
     const startWidths = strokes.map(s => s.width);
-    const anchorX = corner.includes('w') ? bbox.maxX : bbox.minX;
-    const anchorY = corner.includes('n') ? bbox.maxY : bbox.minY;
-    const dragStartX = corner.includes('w') ? bbox.minX : bbox.maxX;
-    const dragStartY = corner.includes('n') ? bbox.minY : bbox.maxY;
-    const spanX = dragStartX - anchorX;
-    const spanY = dragStartY - anchorY;
+    const anchorX = direction.includes('w') ? bbox.maxX : bbox.minX;
+    const anchorY = direction.includes('n') ? bbox.maxY : bbox.minY;
+    const spanX = direction.includes('w') ? bbox.minX - anchorX : direction.includes('e') ? bbox.maxX - anchorX : 0;
+    const spanY = direction.includes('n') ? bbox.minY - anchorY : direction.includes('s') ? bbox.maxY - anchorY : 0;
     const sx = e.clientX, sy = e.clientY;
     const MIN_SCALE = 0.15;
 
@@ -2535,11 +2552,12 @@ export const canvasMethods = {
     };
 
     const onMove = (e2: PointerEvent) => {
+      if (e2.pointerId !== e.pointerId) return;
       const dx = (e2.clientX - sx) / this.vp.zoom;
       const dy = (e2.clientY - sy) / this.vp.zoom;
       const scaleX = clampScale(spanX !== 0 ? (spanX + dx) / spanX : 1);
       const scaleY = clampScale(spanY !== 0 ? (spanY + dy) / spanY : 1);
-      const widthScale = (Math.abs(scaleX) + Math.abs(scaleY)) / 2;
+      const widthScale = direction.length === 1 ? 1 : (Math.abs(scaleX) + Math.abs(scaleY)) / 2;
 
       strokes.forEach((s, i) => {
         s.points = startPoints[i].map(p =>
@@ -2564,19 +2582,28 @@ export const canvasMethods = {
       });
       this.refreshDrawingSelectionVisual();
     };
-    const onUp = () => {
-      activeDocument.removeEventListener('pointermove', onMove);
-      activeDocument.removeEventListener('pointerup', onUp);
+    const doc = this.inner.ownerDocument;
+    const onUp = (up: PointerEvent) => {
+      if (up.pointerId !== e.pointerId) return;
+      doc.removeEventListener('pointermove', onMove);
+      doc.removeEventListener('pointerup', onUp);
+      doc.removeEventListener('pointercancel', onUp);
       this.scheduleSave();
     };
-    activeDocument.addEventListener('pointermove', onMove);
-    activeDocument.addEventListener('pointerup', onUp);
+    doc.addEventListener('pointermove', onMove);
+    doc.addEventListener('pointerup', onUp);
+    doc.addEventListener('pointercancel', onUp);
   },
 
   deleteSelectedDrawing(this: FreeformRenderer): void {
     if (this.selectedDrawingIds.size === 0) return;
-    const groupIds = [...this.selectedDrawingIds];
     this.pushUndo();
+    this.removeSelectedDrawings();
+    this.scheduleSave();
+  },
+
+  removeSelectedDrawings(this: FreeformRenderer): void {
+    const groupIds = [...this.selectedDrawingIds];
     const toRemove = this.board.drawings.filter(s => groupIds.includes(s.groupId));
     this.board.drawings = this.board.drawings.filter(s => !groupIds.includes(s.groupId));
     for (const s of toRemove) {
@@ -2584,7 +2611,6 @@ export const canvasMethods = {
       this.inkHitPaths.get(s.id)?.remove(); this.inkHitPaths.delete(s.id);
     }
     this.deselectDrawing();
-    this.scheduleSave();
   },
 
   rerenderGroup(this: FreeformRenderer, groupId: string): void {
@@ -2628,10 +2654,11 @@ export const canvasMethods = {
     menu.addItem(i => i.setTitle('Medium').setIcon('minus').onClick(() => setWidth(4)));
     menu.addItem(i => i.setTitle('Thick').setIcon('minus').onClick(() => setWidth(8)));
     menu.addSeparator();
-    menu.addItem(i => i.setTitle('Copy').setIcon('copy').onClick(() => this.copySelection()));
-    menu.addItem(i => i.setTitle('Cut').setIcon('scissors').onClick(() => this.copySelection(true)));
+    menu.addItem(i => i.setTitle(shortcutTitle('Copy', 'C')).setIcon('copy').onClick(() => this.copySelection()));
+    menu.addItem(i => i.setTitle(shortcutTitle('Cut', 'X')).setIcon('scissors').onClick(() => this.copySelection(true)));
+    menu.addItem(i => i.setTitle(shortcutTitle('Duplicate', 'D')).setIcon('copy-plus').onClick(() => this.duplicateSelected()));
     menu.addSeparator();
-    menu.addItem(i => i.setTitle(groupIds.length > 1 ? `Delete ${groupIds.length} sketches` : 'Delete').setIcon('trash').onClick(() => this.deleteSelectedDrawing()));
+    menu.addItem(i => i.setTitle(shortcutTitle(groupIds.length > 1 ? `Delete ${groupIds.length} sketches` : 'Delete', 'Delete')).setIcon('trash').onClick(() => this.deleteSelectedDrawing()));
     menu.showAtMouseEvent(e);
   },
 
@@ -3351,7 +3378,7 @@ export const canvasMethods = {
       e.preventDefault(); e.stopPropagation();
       this.selectConnection(conn.id);
       const menu = this.newMenu();
-      menu.addItem(i => i.setTitle('Delete connection').setIcon('trash-2').onClick(() => this.deleteSelectedConnection()));
+      menu.addItem(i => i.setTitle(shortcutTitle('Delete connection', 'Delete')).setIcon('trash-2').onClick(() => this.deleteSelectedConnection()));
       menu.showAtMouseEvent(e);
     });
     this.hitSvgEl.appendChild(hit);

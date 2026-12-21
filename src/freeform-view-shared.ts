@@ -3,7 +3,7 @@
 // satellites). Nothing here depends on FreeformRenderer itself.
 
 import {
-  App, TFile, Notice, Modal,
+  App, TFile, Notice, Modal, Platform,
   FuzzySuggestModal, requestUrl, arrayBufferToBase64,
 } from 'obsidian';
 import {
@@ -287,7 +287,15 @@ export function isTypingElement(el: Element | null): boolean {
   if (!el) return false;
   return el.instanceOf(HTMLInputElement)
     || el.instanceOf(HTMLTextAreaElement)
-    || (el.instanceOf(HTMLElement) && el.getAttribute('contenteditable') != null);
+    || !!el.closest('select, [contenteditable]:not([contenteditable="false"]), .cm-editor');
+}
+
+export function shortcutTitle(label: string, key: string): string | DocumentFragment {
+  if (Platform.isPhone || Platform.isMobile) return label;
+  const title = createFragment();
+  const hint = key === 'Delete' ? key : (Platform.isMacOS ? '⌘' : 'Ctrl+') + key;
+  title.append(label, createSpan({ cls: 'visual-notes-menu-shortcut', text: hint }));
+  return title;
 }
 
 // Shared by the day-decoration and note context menus (Calendar card).

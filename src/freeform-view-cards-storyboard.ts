@@ -930,7 +930,11 @@ export const cardsStoryboardMethods = {
     }
     const header = el.createDiv('visual-notes-storyboard-card-header');
     const preview = el.createDiv(`visual-notes-storyboard-preview is-${card.view ?? 'filmstrip'} is-size-${card.previewSize ?? 'md'}`);
-    header.createDiv({ cls: 'visual-notes-storyboard-card-title', text: card.title ?? 'Untitled storyboard' });
+    const title = header.createDiv({ cls: 'visual-notes-storyboard-card-title', text: card.title ?? 'Untitled storyboard' });
+    title.addEventListener('dblclick', e => {
+      e.stopPropagation();
+      if (!this.penModeActive) this.editSimpleTitle(title, card.title, value => { card.title = value; }, el, card);
+    });
     const count = allShots(card).length; header.createSpan({ cls: 'visual-notes-storyboard-card-count', text: `${count} shot${count === 1 ? '' : 's'}` });
     const sizes = ['sm', 'md', 'lg'] as const;
     const sizeLabels = { sm: 'S', md: 'M', lg: 'L' } as const;

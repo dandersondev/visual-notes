@@ -18,6 +18,7 @@ import { isCustomIconRef, resolveCustomIconSrc } from './custom-icons';
 import { TextFormatToolbar } from './text-format-toolbar';
 import { NoteCardEditor } from './note-card-editor';
 import { toggleBulletList } from './bullet-list';
+import { handleEditorTab } from './editor-indent';
 import { sortAssetFile, saveNewAsset } from './asset-manager';
 import {
   TILE_DEFAULT_W, TILE_DEFAULT_H, STICKY_DEFAULT_W, STICKY_DEFAULT_H,
@@ -152,8 +153,18 @@ export const cardsBasicMethods = {
       setIcon(indicator, 'columns-3'); indicator.style.color = iconColor;
     }
 
-    el.createDiv({ cls: 'visual-notes-tile-label', text: tile.label });
-    if (tile.subtitle) el.createDiv({ cls: 'visual-notes-tile-subtitle', text: tile.subtitle });
+    const label = el.createDiv({ cls: 'visual-notes-tile-label', text: tile.label });
+    label.addEventListener('dblclick', e => {
+      e.stopPropagation();
+      if (!this.penModeActive) this.editSimpleTitle(label, tile.label, value => { tile.label = value ?? tile.label; }, el, tile);
+    });
+    if (tile.subtitle) {
+      const subtitle = el.createDiv({ cls: 'visual-notes-tile-subtitle', text: tile.subtitle });
+      subtitle.addEventListener('dblclick', e => {
+        e.stopPropagation();
+        if (!this.penModeActive) this.editSimpleTitle(subtitle, tile.subtitle, value => { tile.subtitle = value; }, el, tile);
+      });
+    }
     this.appendResizeHandles(el);
   },
 
@@ -216,7 +227,7 @@ export const cardsBasicMethods = {
     this.appendResizeHandles(el);
     this.stickyCardResizeObs.get(card.id)?.disconnect();
     this.stickyCardResizeObs.delete(card.id);
-    if (!card.blank) {
+    if (!card.blank && !el.hasClass('visual-notes-column-child')) {
       // Pins use percentages of the rendered card, but connection paths read
       // card.h. A new sticky has no h at all and used the 160px tile fallback,
       // leaving both the preview and final arrow below a short sticky's pins.
@@ -399,6 +410,7 @@ export const cardsBasicMethods = {
     };
     editor.addEventListener('blur', commit);
     editor.addEventListener('keydown', (e) => {
+      handleEditorTab(editor, e);
       if (e.key === 'Escape') {
         e.preventDefault(); cleanup();
         editor.removeEventListener('blur', commit);
@@ -1494,6 +1506,8 @@ export const cardsBasicMethods = {
     if (card.text) body.appendChild(sanitizeHTMLToDom(card.text));
     else { body.addClass('is-placeholder'); body.setText('Text'); }
     this.appendResizeHandles(el);
+    // The wrapped width in a column is independent of the canvas size.
+    if (el.hasClass('visual-notes-column-child')) return;
     this.syncTextCardSize(el, card);
 
     // That measurement is skipped whenever the card is not laid out yet, which
@@ -1537,6 +1551,7 @@ export const cardsBasicMethods = {
     // Enter is deliberately not intercepted: a new line is the whole point,
     // since a text card never wraps.
     editor.addEventListener('keydown', (e) => {
+      handleEditorTab(editor, e);
       if (e.key === 'Escape') { e.preventDefault(); editor.blur(); }
       e.stopPropagation();
     });
@@ -1555,6 +1570,7 @@ export const cardsBasicMethods = {
       if (committed) return;
       committed = true;
       fmtToolbar.destroy();
+      if (card.text !== editor.innerHTML) this.pushUndo();
       card.text = editor.innerHTML;
       // Full re-render rather than swapping the editor out by hand: it rebuilds
       // the body from card.text and re-syncs w/h in one place.
