@@ -8,6 +8,8 @@ A place to think in space rather than in a list, the way you would in Milanote, 
 
 **How is this different from Obsidian's Canvas?** It *is* Canvas — the same spec-compliant `.canvas` file, sitting in your vault, openable in the native view. Visual Notes adds tools for planning and organisation: kanban boards, tables, checklists, calendars, columns, group frames, pen and highlighter drawing, storyboards, and boards that nest inside one another. Optional experimental collaboration lets you work on a board together.
 
+If Visual Notes helps you plan a project or organise your ideas, you can [buy me a coffee](https://buymeacoffee.com/dandersondev) to support development. Thank you!
+
 ## Features
 
 - **[Grid Mode](#grid-mode)**  organise notes, folders and nested boards as customisable icon or cover-image tiles.
