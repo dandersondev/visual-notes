@@ -93,6 +93,8 @@ export class VisualNotesSettingsTab extends PluginSettingTab {
           render: (s) => this.buildToolbarPosition(s) },
         { name: 'Mobile "+" button position', desc: 'Corner the phone-width add-card button sits in. Move it if it overlaps the minimap/zoom/snap controls. Takes effect when you next open a board.',
           render: (s) => this.buildMobileFabPosition(s) },
+        { name: 'Show grid dots', desc: 'Show dots on the freeform canvas. Hiding them leaves snapping unchanged.',
+          render: (s) => this.buildShowGridDots(s) },
         { name: 'Grid dot color', desc: 'Color of the dot grid on the freeform canvas background. Updates any open board live.',
           render: (s) => this.buildDotColor(s) },
         { name: 'Grid dot size', desc: 'Radius of each dot in pixels. Updates any open board live.',
@@ -200,6 +202,7 @@ export class VisualNotesSettingsTab extends PluginSettingTab {
     this.buildPanButton(new Setting(containerEl));
     this.buildToolbarPosition(new Setting(containerEl));
     this.buildMobileFabPosition(new Setting(containerEl));
+    this.buildShowGridDots(new Setting(containerEl));
     this.buildDotColor(new Setting(containerEl));
     this.buildDotSize(new Setting(containerEl));
     this.buildCanvasBgColor(new Setting(containerEl));
@@ -513,6 +516,20 @@ export class VisualNotesSettingsTab extends PluginSettingTab {
             this.plugin.settings.mobileFabPosition = value as 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
             await this.plugin.saveSettings();
           })
+      );
+  }
+
+  private buildShowGridDots(setting: Setting): void {
+    setting
+      .setName('Show grid dots')
+      .setDesc('Show dots on the freeform canvas. Hiding them leaves snapping unchanged.')
+      .addToggle(toggle => toggle
+        .setValue(this.plugin.settings.showGridDots ?? true)
+        .onChange(async (value) => {
+          this.plugin.settings.showGridDots = value;
+          this.plugin.applyCanvasAppearanceSettings();
+          await this.plugin.saveSettings();
+        })
       );
   }
 

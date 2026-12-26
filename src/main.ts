@@ -914,6 +914,10 @@ export default class VisualNotesPlugin extends Plugin {
   }
 
   applyCanvasAppearanceSettings(): void {
+    for (const { view } of this.app.workspace.getLeavesOfType(VISUAL_NOTES_VIEW_TYPE)) {
+      if (view instanceof VisualNotesView) view.updateGridDots();
+    }
+
     if (this.settings.dotColor) document.body.style.setProperty('--visual-notes-dot-color', this.settings.dotColor);
     else document.body.style.removeProperty('--visual-notes-dot-color');
 

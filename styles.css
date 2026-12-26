@@ -389,7 +389,7 @@ body.theme-dark {
   outline: none;
 }
 
-.visual-notes-canvas-outer.no-dots {
+.visual-notes-hide-grid-dots .visual-notes-canvas-outer {
   background-image: none;
 }
 

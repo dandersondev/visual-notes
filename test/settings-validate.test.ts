@@ -145,6 +145,12 @@ describe('normalizeSettings', () => {
     expect(normalizeSettings(settings(over)).collaborationTransport).not.toBe('websocket');
   });
 
+  it('keeps grid visibility independent of dot appearance and snapping', () => {
+    const prefs = { showGridDots: false, dotColor: '#abcdef', dotSize: 3, snapToGrid: true };
+    expect(normalizeSettings(settings(prefs))).toMatchObject(prefs);
+    expect(normalizeSettings(settings({ showGridDots: 'false' as unknown as boolean })).showGridDots).toBeUndefined();
+  });
+
   it.each([
     ['dotSize', 'big'],
     ['snapGridSize', -1],

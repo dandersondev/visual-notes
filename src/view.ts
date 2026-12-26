@@ -306,6 +306,10 @@ export class VisualNotesView extends FileView {
 
   // ── Rendering ────────────────────────────────────────────────
 
+  updateGridDots(): void {
+    this.containerEl.toggleClass('visual-notes-hide-grid-dots', this.plugin.settings.showGridDots === false);
+  }
+
   private async renderBoard(board: VisualNotesFile, file: TFile): Promise<void> {
     await this.destroyRenderer();
 
@@ -319,6 +323,7 @@ export class VisualNotesView extends FileView {
     const content = container.createDiv('visual-notes-content');
 
     if (board.layout === 'freeform') {
+      this.updateGridDots();
       this.renderer = new FreeformRenderer(
         this.app,
         content,

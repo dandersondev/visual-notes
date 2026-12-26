@@ -89,7 +89,7 @@ export function normalizeSettings(s: VisualNotesSettings): VisualNotesSettings {
   for (const key of ['defaultBoardPath', 'defaultNewBoardFolder', 'defaultStickyColor', 'commentAuthorName', 'dotColor', 'canvasBgColor', 'clipFolder', 'clipBoardPath', 'collaborationClientId', 'collaborationDisplayName', 'collaborationColor', 'collaborationServerUrl', 'collaborationDevelopmentToken', 'collaborationPrivateNetworkUrl', 'collaborationPrivateNetworkHostAddress', 'collaborationOidcIssuer', 'collaborationOidcClientId', 'collaborationOidcScope', 'collaborationOidcAudience'] as const) {
     if (out[key] !== undefined && typeof out[key] !== 'string') delete out[key];
   }
-  for (const key of ['v2migrationDone', 'autoRelinkOnOpen', 'cardDragAnimation', 'largeKanbanItems', 'snapToGrid', 'clipAutoImport', 'explorerBoardTint', 'appearanceButton', 'experimentalCollaboration'] as const) {
+  for (const key of ['v2migrationDone', 'autoRelinkOnOpen', 'cardDragAnimation', 'largeKanbanItems', 'showGridDots', 'snapToGrid', 'clipAutoImport', 'explorerBoardTint', 'appearanceButton', 'experimentalCollaboration'] as const) {
     if (out[key] !== undefined && typeof out[key] !== 'boolean') delete out[key];
   }
   for (const key of ['bookmarkCacheDays', 'dotSize', 'snapGridSize', 'trashZoneSize', 'cardDragAnimationIntensity', 'collaborationPrivateNetworkPort'] as const) {

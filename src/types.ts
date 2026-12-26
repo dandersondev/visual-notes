@@ -31,6 +31,7 @@ export interface VisualNotesSettings {
   commentAuthorName?: string;   // name shown on new comments/replies you add to a board
   toolbarPosition?: 'left' | 'right' | 'top' | 'bottom';
   autoRelinkOnOpen?: boolean;   // silently fix broken asset paths when a board is opened
+  showGridDots?: boolean;       // visible by default, independent of snapping
   dotColor?: string;            // canvas background dot-grid color; default #d2d2d2 (rgb 210,210,210)
   dotSize?: number;             // canvas background dot-grid radius in px; default 2
   canvasBgColor?: string;       // freeform canvas background color; default #e6e6e6 (rgb 230,230,230)

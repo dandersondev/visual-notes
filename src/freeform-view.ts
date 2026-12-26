@@ -446,10 +446,8 @@ export class FreeformRenderer extends Component {
     for (const evt of ['touchstart', 'touchmove', 'touchend'] as const) {
       this.outer.addEventListener(evt, (e) => e.stopPropagation(), { passive: true });
     }
-    // Dots always show now that the toggle is gone (see freeform-view.ts
-    // history) — a board saved with dotsHidden:true from before would
-    // otherwise be permanently stuck with no dots and no way to turn them
-    // back on, since there's no longer any UI for it.
+    // The view controls dot visibility using the plugin preference, ignoring
+    // legacy dotsHidden values saved on individual boards.
     // Dot color/size are configurable via plugin settings, applied as CSS
     // custom properties on document.body (see main.ts's applyCanvasAppearanceSettings)
     // so every open board updates live and in one place — not threaded

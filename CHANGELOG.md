@@ -2,6 +2,10 @@
 
 All notable user-facing changes to Visual Notes.
 
+## 1.6.1
+
+- Turn off **Show grid dots** in **Settings > Visual Notes > Freeform canvas** for a clear background when presenting or recording. Turn it back on to restore your dot color and size. Snapping stays unchanged in both light and dark mode. (#55)
+
 ## 1.6.0
 
 ### Canvas editing improvements
