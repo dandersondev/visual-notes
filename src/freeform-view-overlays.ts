@@ -18,6 +18,8 @@ import {
   screenToCanvas, clampZoom,
 } from './canvas/pan-zoom';
 import { ContextBar, CtxEvent } from './context-bar';
+import { BackgroundCard, isBackground, isFixed } from './background-style';
+import { backgroundLocks, containsCard, lockLabels, lockMode, LockMode } from './background-locks';
 import { sortAssetFile, saveNewAsset, deliverExport } from './asset-manager';
 import { promptSaveBoardAsTemplate } from './file-io';
 import { CropImageModal } from './crop-modal';
@@ -45,6 +47,8 @@ import type { FreeformRenderer } from './freeform-view';
 declare module './freeform-view' {
   interface FreeformRenderer {
     newMenu(): Menu;
+    backgroundLockMenu(card: BackgroundCard): Menu;
+    setBackgroundLock(card: BackgroundCard, mode: LockMode): void;
     populateCardMenu(menu: Menu, el: HTMLElement, card: SupportedCard): void;
     renderToolbar(): void;
     renderTrashZone(): void;
@@ -125,7 +129,52 @@ export const overlaysMethods = {
     return menu;
   },
 
+  setBackgroundLock(this: FreeformRenderer, card: BackgroundCard, mode: LockMode): void {
+    if (!this.board.cards.includes(card) || mode === lockMode(card) || backgroundLocks(this.board.cards).parent(card)) return;
+    if (mode === 'everything' && this.hasUnsavedVoiceMemos(this.board.cards.filter(c => containsCard(card, c)))) {
+      new Notice('Finish recording and save voice memos before locking everything.');
+      return;
+    }
+    this.pushUndo();
+    const bg = card.backdrop;
+    if (mode === 'unlocked') bg.movement = bg.beforeLock ?? 'Group';
+    else {
+      if (bg.movement !== 'Locked') bg.beforeLock = bg.movement;
+      bg.movement = 'Locked';
+    }
+    bg.lock = mode === 'layout' || mode === 'everything' ? mode : undefined;
+    this.refreshCardEl(card.id);
+    this.refreshSelectionVisuals();
+    this.scheduleSave();
+  },
+
+  backgroundLockMenu(this: FreeformRenderer, card: BackgroundCard): Menu {
+    const menu = this.newMenu();
+    for (const mode of Object.keys(lockLabels) as LockMode[]) {
+      menu.addItem(i => i.setTitle(lockLabels[mode]).setChecked(lockMode(card) === mode)
+        .onClick(() => this.setBackgroundLock(card, mode)));
+    }
+    return menu;
+  },
+
   populateCardMenu(this: FreeformRenderer, menu: Menu, el: HTMLElement, card: SupportedCard): void {
+    const locks = backgroundLocks(this.board.cards);
+    const parent = locks.parent(card);
+    if (parent) {
+      menu.addItem(i => i.setTitle('Select locking background').setIcon('lock').onClick(() => {
+        this.selection.select(parent.id);
+        this.refreshSelectionVisuals();
+      }));
+    } else if (isBackground(card)) {
+      menu.addItem(i => i.setTitle('Lock options…').setIcon('lock').onClick(() => {
+        const rect = el.getBoundingClientRect();
+        this.backgroundLockMenu(card).showAtPosition({ x: Math.max(0, rect.left), y: Math.max(0, rect.top) });
+      }));
+    }
+    if (locks.readOnly(card) || (isBackground(card) && parent)) {
+      menu.addItem(i => i.setTitle('Copy').setIcon('copy').onClick(() => this.copySelection()));
+      return;
+    }
     if (card.kind === 'storyboard') {
       menu.addItem(i => i.setTitle('Open storyboard editor').setIcon('maximize-2').onClick(() => this.openStoryboardEditor(card)));
       menu.addItem(i => i.setTitle(card.view === 'grid' ? 'Use filmstrip preview' : 'Use grid preview').setIcon('gallery-horizontal-end').onClick(() => {
@@ -149,7 +198,7 @@ export const overlaysMethods = {
 
     if (card.kind === 'sticky') {
       menu.addItem(i => i.setTitle('Edit text').setIcon('pencil').onClick(() => this.editStickyInline(el, card)));
-      if (card.blank) {
+      if (card.blank && !parent) {
         menu.addSeparator();
         const applyShape = (shape: 'rect' | 'round') => {
           card.shape = shape;
@@ -289,7 +338,7 @@ export const overlaysMethods = {
       menu.addItem(i => i.setTitle('Copy URL').setIcon('copy').onClick(() => {
         void navigator.clipboard.writeText(card.url); new Notice('URL copied.');
       }));
-      if (parseYouTubeId(card.url)) {
+      if (parseYouTubeId(card.url) && !parent) {
         menu.addItem(i => i
           .setTitle(card.youtubeHeaderShown ? 'Hide header' : 'Show header')
           .setIcon('heading')
@@ -414,7 +463,16 @@ export const overlaysMethods = {
       }
     }
 
-    if (card.kind === 'group') {
+    if (card.kind === 'group' && card.backdrop) {
+      menu.addItem(i => i.setTitle('Background style…').setIcon('palette').onClick(() => this.styleBackground(card)));
+      if (isFixed(card)) return;
+      menu.addItem(i => i.setTitle('Fit to contents').setIcon('maximize').onClick(() => {
+        this.pushUndo();
+        this.fitBackground(card);
+      }));
+      menu.addItem(i => i.setTitle('Bring forward').setIcon('chevron-up').onClick(() => this.stepBackground(card, 1)));
+      menu.addItem(i => i.setTitle('Send backward').setIcon('chevron-down').onClick(() => this.stepBackground(card, -1)));
+    } else if (card.kind === 'group') {
       menu.addItem(i => i.setTitle('Rename…').setIcon('pencil').onClick(() => this.editGroupLabel(el, card)));
       const GROUP_COLORS: { name: string; hex: string }[] = [
         { name: 'Grey',   hex: '#6b7280' },
@@ -563,6 +621,7 @@ export const overlaysMethods = {
     menu.addItem(i => i.setTitle(shortcutTitle('Cut', 'X')).setIcon('scissors').onClick(() => this.copySelection(true)));
     menu.addItem(i => i.setTitle(shortcutTitle('Duplicate', 'D')).setIcon('copy-plus').onClick(() => this.duplicateSelected()));
     menu.addItem(i => i.setTitle('Archive').setIcon('archive').onClick(() => this.archiveSelected()));
+    menu.addItem(i => i.setTitle('Add background').setIcon('layers').onClick(() => this.addBackgroundAt()));
     if (this.selection.getIds().length > 1) {
       menu.addItem(i => i.setTitle('Group selection').setIcon('frame').onClick(() => this.groupSelected()));
     }
@@ -572,22 +631,24 @@ export const overlaysMethods = {
       this.promptSaveSelectionAsTemplate()));
     menu.addSeparator();
     menu.addItem(i => i.setTitle('Bring to front').setIcon('chevrons-up').onClick(() => {
+      this.pushUndo();
       const maxZ = Math.max(0, ...this.board.cards.map(c => c.z ?? 0));
       let off = 1;
       for (const id of this.selection.getIds()) {
         const c = this.board.cards.find(c => c.id === id);
         const cel = this.cardEls.get(id);
-        if (c) { c.z = maxZ + off++; if (cel) cel.setCssProps({ '--card-z': String(c.z) }); }
+        if (c && !locks.fixed(c)) { c.z = maxZ + off++; if (cel) cel.setCssProps({ '--card-z': String(c.z) }); }
       }
       this.scheduleSave();
     }));
     menu.addItem(i => i.setTitle('Send to back').setIcon('chevrons-down').onClick(() => {
+      this.pushUndo();
       const minZ = Math.min(0, ...this.board.cards.map(c => c.z ?? 0));
       let off = 1;
       for (const id of this.selection.getIds()) {
         const c = this.board.cards.find(c => c.id === id);
         const cel = this.cardEls.get(id);
-        if (c) { c.z = minZ - off++; if (cel) cel.setCssProps({ '--card-z': String(c.z) }); }
+        if (c && !locks.fixed(c)) { c.z = minZ - off++; if (cel) cel.setCssProps({ '--card-z': String(c.z) }); }
       }
       this.scheduleSave();
     }));
@@ -855,6 +916,7 @@ export const overlaysMethods = {
     mkOv('File',      'paperclip', 'file');
     mkOv('Callout',   'megaphone', 'callout');
     mkOv('Group',     'frame',     'group');
+    mkOv('Background', 'layers', 'background');
     mkOv('Calendar',  'calendar-days',  'calendar');
     mkOv('Checkers',  'crown',          'checkers');
     mkOv('Storyboard','clapperboard',    'storyboard');
@@ -1575,6 +1637,7 @@ export const overlaysMethods = {
       { label: 'Table',           tool: 'table' },
       { label: 'Callout',         tool: 'callout' },
       { label: 'Group frame',     tool: 'group' },
+      { label: 'Background',      tool: 'background' },
       { label: 'Image',           tool: 'image' },
       { label: 'Audio',           tool: 'audio' },
       { label: 'Voice memo',      tool: 'voice-memo' },
@@ -1648,6 +1711,15 @@ export const overlaysMethods = {
     const conn = this.selectedConnectionId
       ? this.board.connections.find(c => c.id === this.selectedConnectionId) ?? null
       : null;
+    if (card && !conn) {
+      const locks = backgroundLocks(this.board.cards);
+      if (e.type === 'background-lock' && isBackground(card) && !locks.parent(card)) {
+        const rect = e.anchor.getBoundingClientRect();
+        this.backgroundLockMenu(card).showAtPosition({ x: rect.left, y: rect.bottom }, e.anchor.ownerDocument);
+        return;
+      }
+      if (locks.readOnly(card) || (e.type === 'delete' && isFixed(card))) return;
+    }
 
     switch (e.type) {
       case 'delete': {
@@ -1681,7 +1753,10 @@ export const overlaysMethods = {
           case 'sticky':  this.editStickyInline(el, card); break;
           case 'text':    this.editTextInline(el, card); break;
           case 'callout': this.editCalloutInline(el, card); break;
-          case 'group':   this.editGroupLabel(el, card); break;
+          case 'group':
+            if (card.backdrop) this.styleBackground(card);
+            else this.editGroupLabel(el, card);
+            break;
           case 'calendar': {
             const titleEl = el.querySelector<HTMLElement>('.visual-notes-dataview-title');
             if (titleEl) this.editSimpleTitle(titleEl, card.title, v => { card.title = v; }, el, card);
@@ -1877,6 +1952,12 @@ export const overlaysMethods = {
         card.color = e.hex;
         el.style.setProperty('--visual-notes-comment-accent', e.hex);
         this.scheduleSave();
+        break;
+      }
+      case 'background-fit': {
+        if (card?.kind !== 'group' || !card.backdrop) return;
+        this.pushUndo();
+        this.fitBackground(card);
         break;
       }
       case 'group-color': {

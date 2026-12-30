@@ -38,13 +38,25 @@ import {
   clipMetaFromFrontmatter, stripFrontmatter, displayDomain,
 } from './web-clip-import';
 import type { FreeformRenderer } from './freeform-view';
+import { BackgroundModal } from './background-modal';
+import { backgroundLocks, containsCard, lockLabels, lockMode } from './background-locks';
+import { defaultStyle, isBackground, isFixed, paintBackground } from './background-style';
+
+function paddedBounds(cards: Card[], padding: number) {
+  const pad = Number.isFinite(padding) ? Math.min(200, Math.max(0, padding)) : GROUP_PAD;
+  const x = Math.min(...cards.map(c => c.x ?? 0)) - pad;
+  const y = Math.min(...cards.map(c => c.y ?? 0)) - pad;
+  const w = Math.max(...cards.map(c => (c.x ?? 0) + (c.w ?? TILE_DEFAULT_W))) + pad - x;
+  const h = Math.max(...cards.map(c => (c.y ?? 0) + (c.h ?? TILE_DEFAULT_H))) + pad - y;
+  return { x, y, w, h };
+}
 
 declare module './freeform-view' {
   interface FreeformRenderer {
     renderTileContent(el: HTMLElement, tile: TileCard): void;
     renderTileIcon(square: HTMLElement, tile: TileCard, iconColor: string, iconSize: number): void;
     renderStickyContent(el: HTMLElement, card: StickyCard): void;
-    editStickyInline(el: HTMLElement, card: StickyCard): void;
+    editStickyInline(el: HTMLElement, card: StickyCard, initial?: boolean): void;
     renderChecklistContent(el: HTMLElement, card: ChecklistCard): void;
     appendChecklistItem(listEl: HTMLElement, card: ChecklistCard, item: ChecklistItem): HTMLElement;
     appendChecklistGhost(listEl: HTMLElement, card: ChecklistCard): HTMLElement;
@@ -81,6 +93,11 @@ declare module './freeform-view' {
     cardsContainedInGroup(group: GroupCard): string[];
     groupSelected(): void;
     addGroupAt(x: number, y: number): void;
+    addBackgroundAt(cx?: number, cy?: number): void;
+    styleBackground(card: GroupCard): void;
+    fitBackground(card: GroupCard): void;
+    stepBackground(card: GroupCard, direction: number): void;
+    movableSelection(): string[];
     addFileAt(x: number, y: number): void;
     createSwatchGrid(x: number, y: number, colors: NamedColor[]): void;
     rebuildChecklistCard(card: ChecklistCard): void;
@@ -93,7 +110,7 @@ declare module './freeform-view' {
     addBlankCardAt(x: number, y: number): void;
     addTextCardAt(x: number, y: number): void;
     renderTextContent(el: HTMLElement, card: TextCard): void;
-    editTextInline(el: HTMLElement, card: TextCard): void;
+    editTextInline(el: HTMLElement, card: TextCard, initial?: boolean): void;
     syncTextCardSize(el: HTMLElement, card: TextCard): void;
     styleTextBody(target: HTMLElement, card: TextCard): void;
     addChecklist(): void;
@@ -245,12 +262,14 @@ export const cardsBasicMethods = {
     }
   },
 
-  editStickyInline(this: FreeformRenderer, el: HTMLElement, card: StickyCard): void {
+  editStickyInline(this: FreeformRenderer, el: HTMLElement, card: StickyCard, initial = false): void {
     const textEl = el.querySelector<HTMLElement>('.visual-notes-sticky-text');
     if (!textEl || el.querySelector('.visual-notes-sticky-editor')) return;
     const inner = el.querySelector<HTMLElement>('.visual-notes-sticky-inner') ?? el;
 
     const editor = inner.createDiv('visual-notes-sticky-editor');
+    // The creation editor is removed on blur. Later edits obey the background lock.
+    if (initial) editor.addClass('vn-initial-text');
     // Carry the rendered text's colour across. The editor is a *sibling* of
     // .visual-notes-sticky-text rather than a child, so it inherits none of the
     // auto-contrast colour renderStickyContent computed from the card's own
@@ -965,6 +984,7 @@ export const cardsBasicMethods = {
         cls: 'visual-notes-notelink-mode-btn clickable-icon',
         attr: { 'aria-label': 'Open note in tab', title: 'Open note in tab' },
       });
+      openBtn.addClass('vn-open-note');
       setIcon(openBtn, 'external-link');
       openBtn.addEventListener('pointerdown', e => e.stopPropagation());
       openBtn.addEventListener('click', e => { e.stopPropagation(); void this.activateNoteLink(card); });
@@ -1276,6 +1296,19 @@ export const cardsBasicMethods = {
   },
 
   renderGroupContent(this: FreeformRenderer, el: HTMLElement, card: GroupCard): void {
+    if (isBackground(card)) {
+      el.addClass('visual-notes-background-card');
+      el.toggleClass('is-fixed', isFixed(card));
+      paintBackground(el.createDiv('vn-background-surface'), card.backdrop.style);
+      if (isFixed(card)) {
+        const badge = el.createDiv('vn-background-lock');
+        badge.setAttribute('aria-label', lockLabels[lockMode(card)]);
+        setIcon(badge, 'lock');
+        badge.createSpan({ text: lockLabels[lockMode(card)] });
+      }
+      if (!isFixed(card)) this.appendResizeHandles(el);
+      return;
+    }
     el.addClass('visual-notes-freeform-group-card');
     const color = card.color ?? '#6b7280';
     el.style.borderColor = color;
@@ -1335,17 +1368,86 @@ export const cardsBasicMethods = {
     window.requestAnimationFrame(() => { input.focus(); input.select(); });
   },
 
-  cardsContainedInGroup(this: FreeformRenderer, group: GroupCard): string[] {
-    const gx = group.x ?? 0, gy = group.y ?? 0;
-    const gw = group.w ?? GROUP_DEFAULT_W, gh = group.h ?? GROUP_DEFAULT_H;
-    const ids: string[] = [];
-    for (const c of this.board.cards) {
-      if (c.id === group.id || c.kind === 'group') continue;
-      const cx = (c.x ?? 0) + (c.w ?? TILE_DEFAULT_W) / 2;
-      const cy = (c.y ?? 0) + (c.h ?? TILE_DEFAULT_H) / 2;
-      if (cx >= gx && cx <= gx + gw && cy >= gy && cy <= gy + gh) ids.push(c.id);
+  addBackgroundAt(this: FreeformRenderer, cx?: number, cy?: number): void {
+    const selected = this.board.cards.filter(c => this.selection.has(c.id));
+    const around = cx === undefined || cy === undefined;
+    if (around && !selected.length) return;
+    const bounds = around ? paddedBounds(selected, GROUP_PAD)
+      : { x: this.applySnap(cx - 360), y: this.applySnap(cy - 240), w: 720, h: 480 };
+    const layers = this.board.cards.filter(isBackground).map(c => c.z ?? 0);
+    const card: GroupCard = {
+      id: crypto.randomUUID(), kind: 'group', ...bounds,
+      z: around ? Math.min(0, ...layers) - 1 : Math.max(0, ...layers) + 1,
+      backdrop: { style: { ...defaultStyle }, movement: 'Group', padding: GROUP_PAD },
+    };
+    this.pushUndo();
+    this.board.cards.push(card);
+    this.createCardEl(card);
+    this.selection.select(card.id);
+    this.refreshSelectionVisuals();
+    this.scheduleSave();
+  },
+
+  styleBackground(this: FreeformRenderer, card: GroupCard): void {
+    if (!isBackground(card) || backgroundLocks(this.board.cards).readOnly(card)) return;
+    new BackgroundModal(this.app, card.backdrop, (settings, fit) => {
+      if (!this.board.cards.includes(card)) return;
+      this.pushUndo();
+      card.backdrop = settings;
+      if (fit) this.fitBackground(card);
+      this.refreshCardEl(card.id);
+      this.refreshSelectionVisuals();
+      this.scheduleSave();
+    }).open();
+  },
+
+  fitBackground(this: FreeformRenderer, card: GroupCard): void {
+    if (!isBackground(card)) return;
+    if (backgroundLocks(this.board.cards).fixed(card)) { new Notice('Unlock the background to fit its contents.'); return; }
+    const ids = new Set(this.cardsContainedInGroup(card));
+    const contents = this.board.cards.filter(c => ids.has(c.id));
+    if (!contents.length) { new Notice('Place cards inside the background first.'); return; }
+    Object.assign(card, paddedBounds(contents, card.backdrop.padding));
+    this.refreshCardEl(card.id);
+    this.contextBar?.reposition();
+    this.scheduleSave();
+  },
+
+  stepBackground(this: FreeformRenderer, card: GroupCard, direction: number): void {
+    const locks = backgroundLocks(this.board.cards);
+    const layers = this.board.cards.filter(isBackground).sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+    const index = layers.findIndex(c => c.id === card.id);
+    if (index < 0 || !layers[index + direction] || locks.fixed(card) || locks.fixed(layers[index + direction])) return;
+    this.pushUndo();
+    layers.splice(index + direction, 0, ...layers.splice(index, 1));
+    layers.forEach((layer, z) => {
+      layer.z = z;
+      this.cardEls.get(layer.id)?.setCssProps({ '--card-z': String(z) });
+    });
+    this.scheduleSave();
+  },
+
+  movableSelection(this: FreeformRenderer): string[] {
+    const locks = backgroundLocks(this.board.cards);
+    const ids = new Set<string>();
+    const selected = this.selection.getIds();
+    const byId = new Map(this.board.cards.map(c => [c.id, c]));
+    for (const id of selected) {
+      const card = byId.get(id);
+      if (!card || locks.fixed(card)) continue;
+      ids.add(id);
+      if (card.kind === 'group' && (card.backdrop ? card.backdrop.movement === 'Group' : selected.length === 1)) {
+        for (const inner of this.cardsContainedInGroup(card)) {
+          const child = byId.get(inner);
+          if (child && !locks.fixed(child)) ids.add(inner);
+        }
+      }
     }
-    return ids;
+    return Array.from(ids);
+  },
+
+  cardsContainedInGroup(this: FreeformRenderer, group: GroupCard): string[] {
+    return this.board.cards.filter(c => containsCard(group, c)).map(c => c.id);
   },
 
   groupSelected(this: FreeformRenderer): void {
@@ -1467,7 +1569,7 @@ export const cardsBasicMethods = {
     this.pushUndo(); this.board.cards.push(card); void this.saveNow();
     const el = this.createCardEl(card);
     this.selection.select(card.id); this.refreshSelectionVisuals();
-    if (!initialText) this.editStickyInline(el, card);
+    if (!initialText) this.editStickyInline(el, card, true);
   },
 
   addBlankCard(this: FreeformRenderer): void { const p = this.centerPos(STICKY_DEFAULT_W, STICKY_DEFAULT_H); this.addBlankCardAt(p.x, p.y); },
@@ -1482,7 +1584,7 @@ export const cardsBasicMethods = {
     this.pushUndo(); this.board.cards.push(card); void this.saveNow();
     const el = this.createCardEl(card);
     this.selection.select(card.id); this.refreshSelectionVisuals();
-    this.editStickyInline(el, card);
+    this.editStickyInline(el, card, true);
   },
 
   addTextCardAt(this: FreeformRenderer, x: number, y: number): void {
@@ -1493,7 +1595,7 @@ export const cardsBasicMethods = {
     this.pushUndo(); this.board.cards.push(card); void this.saveNow();
     const el = this.createCardEl(card);
     this.selection.select(card.id); this.refreshSelectionVisuals();
-    this.editTextInline(el, card);
+    this.editTextInline(el, card, true);
   },
 
   renderTextContent(this: FreeformRenderer, el: HTMLElement, card: TextCard): void {
@@ -1538,12 +1640,13 @@ export const cardsBasicMethods = {
     if (w > 0 && h > 0) { card.w = w; card.h = h; }
   },
 
-  editTextInline(this: FreeformRenderer, el: HTMLElement, card: TextCard): void {
+  editTextInline(this: FreeformRenderer, el: HTMLElement, card: TextCard, initial = false): void {
     const body = el.querySelector<HTMLElement>('.visual-notes-text-body');
     if (!body || el.querySelector('.visual-notes-text-editor')) return;
     body.hide();
 
     const editor = el.createDiv('visual-notes-text-editor');
+    if (initial) editor.addClass('vn-initial-text');
     editor.contentEditable = 'true';
     this.styleTextBody(editor, card);
     if (card.text) editor.appendChild(sanitizeHTMLToDom(card.text));

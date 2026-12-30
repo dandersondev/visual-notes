@@ -1,4 +1,6 @@
 import { nestedEndpoints } from './connection-endpoints';
+import { isBackground } from './background-style';
+import { backgroundLocks, bindBackgroundLocks, refreshLockHandles } from './background-locks';
 import {
   TFile, TFolder, Notice, setIcon,
 } from 'obsidian';
@@ -541,8 +543,8 @@ export const canvasMethods = {
 
     this.outer.addEventListener('pointerdown', (e) => {
       const target = e.target as HTMLElement;
-      const isBackground = target === this.outer || target === this.inner;
-      if (!isBackground) return;
+      const onBackdrop = target.hasClass('visual-notes-background-card');
+      if (target !== this.outer && target !== this.inner && !onBackdrop) return;
       this.closeFab();
       if (e.button === 0) this.outer.focus({ preventScroll: true });
       if (this.penModeActive) {
@@ -657,6 +659,7 @@ export const canvasMethods = {
         this.addColumnCardAt(this.applySnap(cp.x - COLUMN_DEFAULT_W / 2), this.applySnap(cp.y - COLUMN_DEFAULT_H / 2))));
       menu.addItem(i => i.setTitle('Storyboard').setIcon('clapperboard').onClick(() =>
         this.addStoryboardCardAt(this.applySnap(cp.x - STORYBOARD_DEFAULT_W / 2), this.applySnap(cp.y - STORYBOARD_DEFAULT_H / 2))));
+      menu.addItem(i => i.setTitle('Background').setIcon('layers').onClick(() => this.addBackgroundAt(cp.x, cp.y)));
       menu.addItem(i => i.setTitle('Group frame').setIcon('frame').onClick(() =>
         this.addGroupAt(this.applySnap(cp.x - GROUP_DEFAULT_W / 2), this.applySnap(cp.y - GROUP_DEFAULT_H / 2))));
       menu.addItem(i => i.setTitle('Swatch').setIcon('pipette').onClick(() =>
@@ -1048,6 +1051,9 @@ export const canvasMethods = {
       for (const [id, el] of this.cardEls) {
         const er = el.getBoundingClientRect();
         const eL = er.left - rect.left, eT = er.top - rect.top;
+        // Selecting a few cards on top should leave the backdrop in place.
+        if (el.hasClass('visual-notes-background-card') && (el.hasClass('is-fixed') ||
+          eL < mL || eT < mT || eL + er.width > mR || eT + er.height > mB)) continue;
         if (eL < mR && eL + er.width > mL && eT < mB && eT + er.height > mT) this.selection.add(id);
       }
       // Arrows caught in the box get marked for deletion alongside whatever
@@ -1092,6 +1098,7 @@ export const canvasMethods = {
   },
 
   refreshSelectionVisuals(this: FreeformRenderer, keepMarqueeConnections = false): void {
+    refreshLockHandles(this);
     if (!keepMarqueeConnections) this.clearMarqueeConnections();
     for (const [id, el] of this.cardEls) el.toggleClass('is-selected', this.selection.has(id));
     this.alignBarEl?.toggleClass('is-visible', this.selection.getIds().length > 1);
@@ -1101,9 +1108,10 @@ export const canvasMethods = {
     // phone add-sheet was open, drop its is-open state now so it doesn't
     // silently pop back open the moment the card is deselected.
     if (ids.length > 0) this.closeFab();
-    const ctxBarActive = ids.length === 1 && !!this.board.cards.find(c => c.id === ids[0]);
-    if (ids.length === 1) {
-      const card = this.board.cards.find(c => c.id === ids[0]);
+    const card = ids.length === 1 ? this.board.cards.find(c => c.id === ids[0]) : undefined;
+    const parent = card && backgroundLocks(this.board.cards).parent(card);
+    const ctxBarActive = !!card && !(parent && (isBackground(card) || parent.backdrop.lock === 'everything'));
+    if (ctxBarActive) {
       const cardEl = card ? this.cardEls.get(card.id) : undefined;
       if (card && cardEl) this.contextBar?.show(card, cardEl);
       else this.contextBar?.hide();
@@ -1128,6 +1136,7 @@ export const canvasMethods = {
   // delegation covers new DOM automatically) — see the many now-removed
   // "renderCardContent(...); bindCardEvents(...)" call-site pairs.
   bindDelegatedCardEvents(this: FreeformRenderer): void {
+    bindBackgroundLocks(this);
     this.inner.addEventListener('scroll', () => this.scheduleCullingRefresh(), true);
     this.inner.addEventListener('animationend', () => this.scheduleCullingRefresh());
     this.inner.addEventListener('load', () => this.scheduleCullingRefresh(), true);
@@ -1175,6 +1184,8 @@ export const canvasMethods = {
       if (!el) return; // not a card — let the background canvas handlers process it
       const card = this.board.cards.find(c => c.id === el.dataset.id);
       if (!card) return;
+      // Let canvas tools work anywhere on a backdrop, including a locked one.
+      if (isBackground(card) && (this.pendingTool || this.spaceDown || this.isPanButton(e.button))) return;
 
       // While drawing, a click on a card should never select/drag/edit it —
       // draw right over it instead. Stopping propagation keeps the canvas's
@@ -1251,6 +1262,11 @@ export const canvasMethods = {
       if (e.shiftKey) { this.selection.toggle(card.id); this.refreshSelectionVisuals(); return; }
       if (!this.selection.has(card.id)) { this.selection.select(card.id); this.refreshSelectionVisuals(); }
 
+      const locks = backgroundLocks(this.board.cards);
+      if (locks.fixed(card)) {
+        if (onYouTubeOverlay) toggleYouTubePlayback(el);
+        return;
+      }
       dragMoved = false;
       const sc = { x: e.clientX, y: e.clientY };
       const startPos = new Map<string, { x: number; y: number }>();
@@ -1268,18 +1284,9 @@ export const canvasMethods = {
         captured = true;
       };
       if (!deferCapture) takeCapture();
-      for (const id of this.selection.getIds()) {
+      for (const id of this.movableSelection()) {
         const c = this.board.cards.find(c => c.id === id);
         if (c) { startPos.set(id, { x: c.x ?? 0, y: c.y ?? 0 }); dragCardsById.set(id, c); }
-      }
-      // Dragging a lone group frame carries along everything geometrically
-      // inside it, native-Canvas-style — not just the frame itself.
-      if (card.kind === 'group' && this.selection.getIds().length === 1) {
-        for (const id of this.cardsContainedInGroup(card)) {
-          if (startPos.has(id)) continue;
-          const c = this.board.cards.find(c => c.id === id);
-          if (c) { startPos.set(id, { x: c.x ?? 0, y: c.y ?? 0 }); dragCardsById.set(id, c); }
-        }
       }
 
       let hoveredCardId: string | null = null;
@@ -1300,7 +1307,7 @@ export const canvasMethods = {
           const isKanbanContainer = kc.kind === 'kanban-column' || kc.kind === 'kanban-board';
           const isColumnContainer = kc.kind === 'column';
           if (!(isKanbanEligible && isKanbanContainer) && !(isColumnEligible && isColumnContainer)) continue;
-          if (kc.locked) continue; // padlocked: not a drop target
+          if (kc.locked || locks.fixed(kc)) continue;
           const kEl = this.cardEls.get(kc.id);
           if (!kEl) continue;
           dropCandidates.push({ id: kc.id, kind: isKanbanContainer ? 'kanban' : 'column', rect: kEl.getBoundingClientRect() });
@@ -1332,7 +1339,7 @@ export const canvasMethods = {
         if (!this.cardDragAnimationEnabled) return;
         for (const id of startPos.keys()) {
           const cel = this.cardEls.get(id);
-          if (cel) { cel.addClass('is-lifted'); draggedEls.push(cel); }
+          if (cel && !cel.hasClass('visual-notes-background-card')) { cel.addClass('is-lifted'); draggedEls.push(cel); }
         }
         tiltRafId = window.requestAnimationFrame(tiltLoop);
       };
@@ -1536,10 +1543,37 @@ export const canvasMethods = {
           activeDocument.addEventListener('click', swallowClick, { capture: true, once: true });
           window.setTimeout(() => activeDocument.removeEventListener('click', swallowClick, true), 0);
         }
+        if (released && dragMoved && !trashing && !hoveredCardId && card.kind === 'swatch' && startPos.size === 1 && !ue.altKey) {
+          const rect = this.outer.getBoundingClientRect();
+          const point = screenToCanvas(ue.clientX - rect.left, ue.clientY - rect.top, this.vp);
+          const target = this.board.cards.filter(isBackground).reverse().sort((a, b) => (b.z ?? 0) - (a.z ?? 0))
+            .find(bg => point.x >= (bg.x ?? 0) && point.x <= (bg.x ?? 0) + (bg.w ?? 0)
+              && point.y >= (bg.y ?? 0) && point.y <= (bg.y ?? 0) + (bg.h ?? 0));
+          if (target && !locks.fixed(target)) {
+            target.backdrop.style = { ...target.backdrop.style, fill: 'Solid', color: card.color,
+              opacity: target.backdrop.style.opacity || 100 };
+            Object.assign(card, startPos.get(card.id));
+            this.positionCardEl(el, card);
+            this.updateConnectionsForCard(card.id);
+            this.refreshCardEl(target.id);
+            this.contextBar?.reposition();
+            this.scheduleSave();
+            return;
+          }
+        }
         if (trashing) {
           // pushUndo already ran when the drag crossed its threshold, so a
           // single undo restores the cards at their pre-drag positions.
-          for (const id of startPos.keys()) {
+          for (const [id, original] of startPos) {
+            if (isBackground(card) && !this.selection.has(id)) {
+              const child = dragCardsById.get(id);
+              const childEl = this.cardEls.get(id);
+              if (child && childEl) {
+                Object.assign(child, original);
+                this.positionCardEl(childEl, child);
+              }
+              continue;
+            }
             this.board.cards = this.board.cards.filter(c => c.id !== id);
             this.cardEls.get(id)?.remove(); this.cardEls.delete(id);
             this.disposeCardResources(id);
@@ -1605,7 +1639,10 @@ export const canvasMethods = {
           this.scheduleSave();
           return;
         }
-        if (dragMoved) this.scheduleSave();
+        if (dragMoved) {
+          if (locks.active) this.refreshSelectionVisuals();
+          this.scheduleSave();
+        }
       };
       if (deferCapture) {
         dragDocument.addEventListener('pointermove', onMove, true);
@@ -1636,6 +1673,7 @@ export const canvasMethods = {
       if (!card) return;
       e.stopPropagation();
       switch (card.kind) {
+        case 'group': if (card.backdrop) this.styleBackground(card); break;
         case 'tile':      await this.activateTile(card); break;
         case 'sticky':    this.editStickyInline(el, card); break;
         case 'text':      this.editTextInline(el, card); break;
@@ -1689,6 +1727,7 @@ export const canvasMethods = {
   },
 
   startCardResize(this: FreeformRenderer, e: PointerEvent, handle: HTMLElement, el: HTMLElement, card: SupportedCard): void {
+    if (backgroundLocks(this.board.cards).fixed(card)) return;
     if (e.button !== 0 || (e.pointerType === 'touch' && !e.isPrimary)) return;
     const direction = RESIZE_DIRECTIONS.find(d => handle.hasClass(`visual-notes-card-resize-handle--${d}`));
     if (!direction) return;
@@ -1823,6 +1862,7 @@ export const canvasMethods = {
       // reconcile with what the browser actually laid out, once, at the end.
       if (card.kind === 'text') this.syncTextCardSize(el, card);
       this.updateConnectionsForCard(card.id);
+      refreshLockHandles(this);
       this.scheduleSave();
     };
     el.addEventListener('pointermove', onMove);
@@ -1845,8 +1885,10 @@ export const canvasMethods = {
     if (nudge && !meta && !this.selection.isEmpty()) {
       e.preventDefault();
       const step = e.shiftKey ? NUDGE_COARSE : NUDGE_FINE;
+      const moving = this.movableSelection();
+      if (!moving.length) return;
       this.pushUndo();
-      for (const id of this.selection.getIds()) {
+      for (const id of moving) {
         const c = this.board.cards.find(x => x.id === id);
         if (!c) continue;
         c.x = (c.x ?? 0) + nudge.dx * step; c.y = (c.y ?? 0) + nudge.dy * step;
@@ -1854,6 +1896,7 @@ export const canvasMethods = {
         if (cardEl) { cardEl.style.left = `${c.x}px`; cardEl.style.top = `${c.y}px`; }
         this.updateConnectionsForCard(id);
       }
+      refreshLockHandles(this);
       this.contextBar?.reposition();
       this.scheduleSave();
       return;
@@ -1870,9 +1913,10 @@ export const canvasMethods = {
     if (meta && e.key === 'a') { e.preventDefault(); for (const c of this.board.cards) this.selection.add(c.id); this.refreshSelectionVisuals(); return; }
     if (meta && e.key === 'g' && this.selection.getIds().length > 0) { e.preventDefault(); this.groupSelected(); return; }
     if (meta && e.shiftKey && e.key.toLowerCase() === 'c') {
+      const locks = backgroundLocks(this.board.cards);
       const imageCards = this.selection.getIds()
         .map(id => this.board.cards.find(c => c.id === id))
-        .filter((c): c is ImageCard => !!c && c.kind === 'image');
+        .filter((c): c is ImageCard => !!c && c.kind === 'image' && !locks.readOnly(c));
       if (imageCards.length > 0) {
         e.preventDefault();
         this.pushUndo();
@@ -1954,7 +1998,8 @@ export const canvasMethods = {
 
   alignCards(this: FreeformRenderer, mode: 'left' | 'center-h' | 'right' | 'top' | 'middle-v' | 'bottom' | 'distribute-h' | 'distribute-v'): void {
     const ids = this.selection.getIds();
-    const cards = ids.map(id => this.board.cards.find(c => c.id === id)).filter((c): c is Card => !!c);
+    const locks = backgroundLocks(this.board.cards);
+    const cards = ids.map(id => this.board.cards.find(c => c.id === id)).filter((c): c is Card => !!c && !locks.fixed(c));
     if (cards.length < 2) return;
     this.pushUndo();
     if (mode === 'left') {
@@ -2001,7 +2046,8 @@ export const canvasMethods = {
   },
 
   deleteSelected(this: FreeformRenderer): void {
-    const ids = this.selection.getIds();
+    const locks = backgroundLocks(this.board.cards);
+    const ids = this.board.cards.filter(c => this.selection.has(c.id) && !locks.protectedCard(c)).map(c => c.id);
     const connectionIds = this.marqueeConnectionIds;
     if (!ids.length && !connectionIds.size && !this.selectedDrawingIds.size) return;
     this.pushUndo();
@@ -2098,6 +2144,7 @@ export const canvasMethods = {
         this.addFileAt(s(cx - FILE_DEFAULT_W / 2), s(cy - FILE_DEFAULT_H / 2)); break;
       case 'callout':
         this.addCalloutAt(s(cx - CALLOUT_DEFAULT_W / 2), s(cy - CALLOUT_DEFAULT_H / 2)); break;
+      case 'background': this.addBackgroundAt(cx, cy); break;
       case 'group':
         this.addGroupAt(s(cx - GROUP_DEFAULT_W / 2), s(cy - GROUP_DEFAULT_H / 2)); break;
       case 'calendar':

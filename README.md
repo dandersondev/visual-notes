@@ -102,6 +102,27 @@ Paste any URL for a link-preview card (title, description, favicon, image) fetch
 ### Maps
 Paste a Google Maps link to get a live, fully interactive embed that matches the exact view you copied — including satellite/hybrid layer and zoom level derived from the link's altitude.
 
+### Background cards
+
+Choose **Background** from the canvas menu or the toolbar’s overflow menu, then place it on the board. To wrap existing cards, select them, right-click one and choose **Add background**.
+
+Double-click the backdrop or select **Style** to preview a solid colour, gradient, texture, border, rounded corners, shadow or embossing. **Apply and fit** resizes the backdrop around its contents with the padding you chose. Saved presets are available across boards in this vault on this device.
+
+Drop a swatch onto an unlocked background to copy its colour. The swatch returns to its starting position. Hold **Alt/Option** while dropping to place the swatch there instead. **Sample** picks a colour from the screen where the system eyedropper is available.
+
+**Group** moves cards whose centres fall inside the backdrop along with fully enclosed backgrounds layered above it. Choose **Independent** to move just the backdrop. Right-click and choose **Bring forward** or **Send backward** to layer backgrounds behind the cards.
+
+Select a background and open **Lock options** on its toolbar.
+
+| Mode | What you can do |
+| --- | --- |
+| Unlocked | Move the backdrop using its previous Group or Independent setting. |
+| Lock background | Keep the backdrop in place while arranging cards freely. |
+| Lock layout | Edit content and tick checklists while keeping card positions and sizes fixed. |
+| Lock everything | Open notes, follow links and play media while protecting the backdrop and its cards from edits, movement and deletion. |
+
+Locks apply to the same area as group movement. New cards inside inherit the lock, and new text cards and sticky notes get an initial editing session. Drawing stays available. Unlocking a parent leaves individual locks intact. To reach a covered background, right-click a protected card and choose **Select locking background**.
+
 ### Swatches
 A colour swatch card showing the hex value and a nearest named-colour label. Double-click (or use the pipette button) to open the native colour picker, or right-click for a menu of approximate named palettes (Muted, Vivid, Pastel, Earth Tones, Grayscale) to generate a grid from. A reroll button in the name bar picks a new random colour.
 

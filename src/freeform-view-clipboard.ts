@@ -1,4 +1,5 @@
 import { endpointIds } from './connection-endpoints';
+import { backgroundLocks } from './background-locks';
 // Copy/cut/paste of card groups, and the group-template menus built on top
 // of the same machinery.
 //
@@ -68,7 +69,9 @@ export const clipboardMethods = {
     const ids = new Set(this.selection.getIds());
     for (const id of [...ids]) {
       const card = this.board.cards.find(c => c.id === id);
-      if (card?.kind === 'group') for (const inner of this.cardsContainedInGroup(card)) ids.add(inner);
+      if (card?.kind === 'group' && (!card.backdrop || card.backdrop.movement === 'Group')) {
+        for (const inner of this.cardsContainedInGroup(card)) ids.add(inner);
+      }
     }
 
     // Filtering the board (rather than mapping over the id set) keeps the
@@ -100,6 +103,10 @@ export const clipboardMethods = {
   copySelection(this: FreeformRenderer, cut = false): void {
     const bundle = this.collectSelectionBundle();
     if (!bundle) return;
+    if (cut && bundle.cards.some(backgroundLocks(this.board.cards).protectedCard)) {
+      new Notice('Unlock protected cards before cutting this selection.');
+      return;
+    }
     sessionClipboard = bundle;
     // Best-effort mirror for cross-window paste. Failure (no permission, no
     // clipboard API on this platform) is not worth interrupting the user

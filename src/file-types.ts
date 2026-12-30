@@ -628,6 +628,13 @@ export type ColumnChildCard =
 // changes the frame; deleting the frame never touches its contents.
 export interface GroupCard extends BaseCard {
   kind: 'group';
+  backdrop?: {
+    style: import('./background-style').BackgroundStyle;
+    movement: 'Group' | 'Independent' | 'Locked';
+    beforeLock?: 'Group' | 'Independent';
+    lock?: 'layout' | 'everything';
+    padding: number;
+  };
   label?: string;
   color?: string;   // accent for border + label chip; default grey
   background?: string;

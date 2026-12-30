@@ -1,3 +1,4 @@
+import { backgroundLocks } from './background-locks';
 import {
   TFile, Notice, setIcon, Platform,
   MarkdownRenderer, sanitizeHTMLToDom,
@@ -219,7 +220,7 @@ export const cardsKanbanMethods = {
       this.appendKanbanItem(itemsEl, owner, item);
     }
 
-    this.wireKanbanItemsDragDrop(itemsEl, owner, () => !!card.locked);
+    this.wireKanbanItemsDragDrop(itemsEl, owner, () => this.isContainerLocked(card.id));
 
     if (!card.locked) {
       const addBtn = el.createDiv('visual-notes-kanban-add-btn');
@@ -512,7 +513,7 @@ export const cardsKanbanMethods = {
       this.appendKanbanItem(itemsEl, owner, item);
     }
 
-    this.wireKanbanItemsDragDrop(itemsEl, owner, () => !!board.locked);
+    this.wireKanbanItemsDragDrop(itemsEl, owner, () => this.isContainerLocked(board.id));
 
     if (!board.locked) {
       const addBtn = columnEl.createDiv('visual-notes-kanban-add-btn');
@@ -1351,7 +1352,8 @@ export const cardsKanbanMethods = {
   isContainerLocked(this: FreeformRenderer, cardId: string | undefined): boolean {
     if (!cardId) return false;
     const card = this.board.cards.find(c => c.id === cardId);
-    return !!card && (card.kind === 'kanban-column' || card.kind === 'kanban-board' || card.kind === 'column') && !!card.locked;
+    return !!card && (card.kind === 'kanban-column' || card.kind === 'kanban-board' || card.kind === 'column')
+      && (!!card.locked || backgroundLocks(this.board.cards).fixed(card));
   },
 
   appendLockButton(this: FreeformRenderer, 
@@ -1381,7 +1383,7 @@ export const cardsKanbanMethods = {
     const card = this.board.cards.find(c => c.id === cardId);
     if (!card) return null;
     // Locked containers accept no incoming items (drops resolve to no owner).
-    if ((card.kind === 'kanban-column' || card.kind === 'kanban-board') && card.locked) return null;
+    if (this.isContainerLocked(card.id)) return null;
 
     if (card.kind === 'kanban-column' && !columnId) {
       return {

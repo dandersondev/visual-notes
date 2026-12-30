@@ -1,4 +1,5 @@
 import { endpointIds } from './connection-endpoints';
+import { backgroundLocks } from './background-locks';
 import {
   Notice,
 } from 'obsidian';
@@ -102,7 +103,8 @@ export const persistenceMethods = {
   },
 
   archiveSelected(this: FreeformRenderer): void {
-    const ids = new Set(this.selection.getIds());
+    const locks = backgroundLocks(this.board.cards);
+    const ids = new Set(this.board.cards.filter(c => this.selection.has(c.id) && !locks.protectedCard(c)).map(c => c.id));
     if (ids.size === 0) return;
     const toArchive = this.board.cards.filter(c => ids.has(c.id));
     if (this.hasUnsavedVoiceMemos(toArchive)) {

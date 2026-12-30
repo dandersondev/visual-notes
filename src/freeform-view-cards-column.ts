@@ -214,7 +214,7 @@ export const cardsColumnMethods = {
     childEl.addEventListener('contextmenu', (e) => {
       e.preventDefault(); e.stopPropagation();
       const menu = this.newMenu();
-      menu.addItem(i => i.setTitle('Extract to canvas').setIcon('arrow-up-right').onClick(() => {
+      if (!this.isContainerLocked(column.id)) menu.addItem(i => i.setTitle('Extract to canvas').setIcon('arrow-up-right').onClick(() => {
         this.pushUndo();
         column.children = column.children.filter(c => c.id !== child.id);
         // Land next to the child's own row in the tray rather than always
@@ -274,7 +274,7 @@ export const cardsColumnMethods = {
       e.stopPropagation();
 
       // Locked column: children stay put — no drag ever starts.
-      if (column.locked) return;
+      if (this.isContainerLocked(column.id)) return;
 
       const doc = childEl.ownerDocument;
       const onMove = (move: PointerEvent) => {

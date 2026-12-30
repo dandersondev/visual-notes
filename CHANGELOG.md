@@ -2,6 +2,15 @@
 
 All notable user-facing changes to Visual Notes.
 
+## 1.7.0
+
+### Background cards
+
+- Choose **Background** from the canvas menu or select cards and choose **Add background** to frame them with adjustable padding.
+- Pick a solid colour or gradient, drop a swatch to copy its colour, or sample the screen on supported devices. Try frosted glass, textures, shadows, borders and embossing, then save your favourite styles as presets.
+- Layer backdrops, fit them to their contents and move them independently or with their cards.
+- Use **Lock background**, **Lock layout** or **Lock everything** to protect your work. Lock layout keeps checklists editable. Lock everything still lets you follow links and play media.
+
 ## 1.6.1
 
 - Turn off **Show grid dots** in **Settings > Visual Notes > Freeform canvas** for a clear background when presenting or recording. Turn it back on to restore your dot color and size. Snapping stays unchanged in both light and dark mode. (#55)

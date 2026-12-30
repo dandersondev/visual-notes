@@ -42,6 +42,8 @@ export type CtxEvent =
   | { type: 'kanban-add-col' }
   | { type: 'checkers-reset' }
   | { type: 'group-color'; hex: string }
+  | { type: 'background-fit' }
+  | { type: 'background-lock'; anchor: HTMLElement }
   | { type: 'group-bg'; hex: string }
   | { type: 'group-transparent'; transparent: boolean };
 
@@ -320,6 +322,13 @@ export class ContextBar {
         break;
 
       case 'group':
+        if (card.backdrop) {
+          const fixed = card.backdrop.movement === 'Locked';
+          if (card.backdrop.lock !== 'everything') this.mkBtn(p, 'Style', 'palette', () => this.emit({ type: 'edit-card' }));
+          if (!fixed) this.mkBtn(p, 'Fit to contents', 'maximize', () => this.emit({ type: 'background-fit' }));
+          const anchor = this.mkBtn(p, 'Lock options', fixed ? 'lock' : 'lock-open', () => this.emit({ type: 'background-lock', anchor }));
+          break;
+        }
         this.mkBtn(p, 'Rename', 'edit-2', () => this.emit({ type: 'edit-card' }));
         this.mkBtn(p, 'Color', 'palette', () => this.openBgTopColorSub(
           p, card,
@@ -345,7 +354,7 @@ export class ContextBar {
         break;
     }
 
-    this.mkTrash(p);
+    if (card.kind !== 'group' || card.backdrop?.movement !== 'Locked') this.mkTrash(p);
     this.syncPos();
   }
 

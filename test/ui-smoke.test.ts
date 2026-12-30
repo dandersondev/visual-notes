@@ -18,6 +18,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FreeformRenderer } from '../src/freeform-view';
 import { ContextBar } from '../src/context-bar';
+import { BackgroundModal } from '../src/background-modal';
+import { isBackground, defaultStyle } from '../src/background-style';
 import { resolveDefaultStickyColor, STICKY_COLORS, formatVideoTime, isInEdgeSwipeZone } from '../src/freeform-view-shared';
 import { TEXT_CARD_DEFAULT_FONT, TEXT_CARD_MIN_FONT } from '../src/file-types';
 import { PenOptionsPanel, DEFAULT_PEN_DRAW_OPTIONS, type PenDrawOptions } from '../src/pen-options-panel';
@@ -69,6 +71,206 @@ function setup(
 // file their vault had already moved, and threw. Five unhandled rejections in
 // CI, from tests that themselves passed.
 const live: FreeformRenderer[] = [];
+
+describe('Background cards', () => {
+  const swatch = () => ({ id: 's', kind: 'swatch' as const, x: 100, y: 100, w: 120, h: 100, color: '#123456' });
+  function drag(el: HTMLElement, from: number, to: number) {
+    el.dispatchEvent(pointer('pointerdown', from, from));
+    el.dispatchEvent(pointer('pointermove', to, to));
+    el.dispatchEvent(pointer('pointerup', to, to));
+  }
+
+  it('wraps the selection, moves contents by the same delta, fits and persists', () => {
+    const child = swatch();
+    const { renderer, board } = setup([child]);
+    renderer.selection.select(child.id);
+    renderer.addBackgroundAt();
+    const bg = board.cards.filter(isBackground)[0];
+    expect(bg).toMatchObject({ x: 60, y: 60, w: 200, h: 180 });
+    const el = renderer.cardEls.get(bg.id)!;
+    expect(el.querySelector('.visual-notes-group-label')).toBeNull();
+    drag(el, 64, 104);
+    expect(child.x).toBe(140);
+    bg.backdrop.padding = 12;
+    renderer.fitBackground(bg);
+    expect(bg).toMatchObject({ x: 128, y: 128, w: 144, h: 124 });
+    bg.backdrop.style.fill = 'Radial';
+    const saved = canvasToVisualNotes(visualNotesToCanvas(board));
+    expect(saved.cards.filter(isBackground)[0].backdrop).toEqual(bg.backdrop);
+  });
+
+  it('keeps locked backgrounds still and independent backgrounds separate', () => {
+    const child = swatch();
+    const { renderer, board } = setup([child]);
+    renderer.addBackgroundAt(360, 240);
+    const bg = board.cards.filter(isBackground)[0];
+    const el = renderer.cardEls.get(bg.id)!;
+    bg.backdrop.movement = 'Independent';
+    drag(el, 20, 60);
+    expect(bg.x).toBe(40);
+    expect(child.x).toBe(100);
+    bg.backdrop.movement = 'Locked';
+    renderer.refreshCardEl(bg.id);
+    expect(el.querySelector('.visual-notes-card-resize-handle')).toBeNull();
+    renderer.selection.toggle(child.id);
+    drag(renderer.cardEls.get(child.id)!, 120, 160);
+    expect(bg.x).toBe(40);
+    expect(child.x).toBe(140);
+  });
+
+  it('copies a dropped swatch onto the top background and returns the swatch', () => {
+    const child = swatch();
+    const { renderer, board } = setup([child]);
+    renderer.addBackgroundAt(640, 480);
+    renderer.addBackgroundAt(640, 480);
+    const [first, second] = board.cards.filter(isBackground);
+    renderer.stepBackground(first, 1);
+    drag(renderer.cardEls.get(child.id)!, 120, 400);
+    expect(first.backdrop.style.color).toBe(child.color);
+    expect(second.backdrop.style.color).toBe(defaultStyle.color);
+    expect(child.x).toBe(100);
+  });
+
+  it('places new cards over a locked backdrop and restores independent movement on unlock', () => {
+    const { renderer, board } = setup([]);
+    renderer.addBackgroundAt(360, 240);
+    const bg = board.cards.filter(isBackground)[0];
+    bg.backdrop.movement = 'Independent';
+    renderer.setBackgroundLock(bg, 'background');
+    expect(bg.backdrop.movement).toBe('Locked');
+    renderer.pendingTool = 'swatch';
+    renderer.cardEls.get(bg.id)!.dispatchEvent(pointer('pointerdown', 240, 180));
+    expect(board.cards[1].kind).toBe('swatch');
+    renderer.selection.select(bg.id);
+    renderer.setBackgroundLock(bg, 'unlocked');
+    expect(bg.backdrop.movement).toBe('Independent');
+  });
+
+  it('offers all four modes and locks layout without blocking checklist edits', () => {
+    const item = { id: 'todo', text: 'Review', done: false };
+    const { renderer, board, container } = setup([
+      { id: 'tasks', kind: 'checklist', x: 80, y: 80, w: 220, h: 160, items: [item], color: '#ffffff' },
+    ]);
+    renderer.addBackgroundAt(360, 240);
+    const bg = board.cards.filter(isBackground)[0];
+    const menu = renderer.backgroundLockMenu(bg);
+    const show = vi.spyOn(menu, 'showAtPosition');
+    vi.spyOn(renderer, 'backgroundLockMenu').mockReturnValue(menu);
+    container.querySelector<HTMLElement>('[aria-label="Lock options"]')!.click();
+    expect(show).toHaveBeenCalled();
+    const entries = menu.items as unknown as { title: string; __trigger(): void }[];
+    expect(entries.map(i => i.title)).toEqual(['Unlocked', 'Lock background', 'Lock layout', 'Lock everything']);
+    entries[2].__trigger();
+    expect(container.querySelector('.vn-background-lock')?.textContent).toContain('Lock layout');
+    const el = renderer.cardEls.get('tasks')!;
+    expect(el.hasClass('vn-locked-position')).toBe(true);
+    drag(el, 100, 140);
+    drag(el.querySelector<HTMLElement>('.visual-notes-card-resize-handle--se')!, 100, 140);
+    renderer.outer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(board.cards[0]).toMatchObject({ x: 80, y: 80, w: 220, h: 160 });
+    const cb = el.querySelector<HTMLInputElement>('.visual-notes-checklist-cb')!;
+    cb.click();
+    expect(item.done).toBe(true);
+    entries[3].__trigger();
+    cb.click();
+    expect(item.done).toBe(true);
+    expect(cb.checked).toBe(true);
+    renderer.selection.select('tasks');
+    renderer.handleCtxEvent({ type: 'delete' });
+    renderer.archiveSelected();
+    renderer.copySelection(true);
+    renderer.deleteSelected();
+    expect(board.cards).toHaveLength(2);
+    entries[0].__trigger();
+    expect(el.hasClass('vn-locked-position')).toBe(false);
+    cb.click();
+    expect(item.done).toBe(false);
+  });
+
+  it('preserves nested locks, protects mixed selections and survives a Canvas reload', () => {
+    const child = swatch();
+    const outside = { ...swatch(), id: 'outside', x: 990 };
+    const { renderer, board } = setup([child, outside]);
+    renderer.selection.select(child.id);
+    renderer.addBackgroundAt();
+    const inner = board.cards.filter(isBackground)[0];
+    renderer.setBackgroundLock(inner, 'layout');
+    renderer.addBackgroundAt();
+    const outer = board.cards.filter(isBackground)[1];
+    renderer.setBackgroundLock(outer, 'everything');
+    renderer.setBackgroundLock(inner, 'unlocked');
+    expect(inner.backdrop.lock).toBe('layout');
+    const restored = canvasToVisualNotes(visualNotesToCanvas(board));
+    expect(restored.cards.filter(isBackground).map(c => c.backdrop.lock)).toEqual(['layout', 'everything']);
+    renderer.selection.select(child.id);
+    renderer.selection.add(outside.id);
+    renderer.selection.add(inner.id);
+    renderer.selection.add(outer.id);
+    renderer.deleteSelected();
+    expect(board.cards.map(c => c.id)).toEqual([child.id, inner.id, outer.id]);
+    renderer.setBackgroundLock(outer, 'unlocked');
+    renderer.selection.select(child.id);
+    expect(renderer.movableSelection()).toEqual([]);
+    renderer.setBackgroundLock(inner, 'unlocked');
+    expect(renderer.movableSelection()).toEqual([child.id]);
+  });
+
+  it('still opens notes, follows links and passes through playback controls under a full lock', () => {
+    const { renderer, board } = setup([
+      { id: 'note', kind: 'note-link', path: 'Example.md', x: 100, y: 80, w: 200, h: 120 },
+    ]);
+    renderer.addBackgroundAt(360, 240);
+    renderer.setBackgroundLock(board.cards.filter(isBackground)[0], 'everything');
+    const open = vi.spyOn(renderer, 'activateNoteLink').mockResolvedValue();
+    const el = renderer.cardEls.get('note')!;
+    el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(open).toHaveBeenCalledWith(board.cards[0]);
+    const link = el.createEl('a', { href: '#example' });
+    const audio = el.createEl('audio');
+    for (const node of [link, audio]) {
+      const listener = vi.fn();
+      node.addEventListener('click', listener);
+      node.click();
+      expect(listener).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('allows the initial sticky edit and blocks subsequent edits until unlocked', () => {
+    const { renderer, board } = setup([]);
+    renderer.addBackgroundAt(360, 240);
+    const bg = board.cards.filter(isBackground)[0];
+    renderer.setBackgroundLock(bg, 'everything');
+    renderer.addStickyAt(100, 100);
+    const note = board.cards[1] as StickyCard;
+    const el = renderer.cardEls.get(note.id)!;
+    const editor = el.querySelector<HTMLElement>('.visual-notes-sticky-editor')!;
+    expect(editor.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true }))).toBe(true);
+    editor.textContent = 'New note';
+    editor.dispatchEvent(new FocusEvent('blur'));
+    expect(note.text).toBe('New note');
+    el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(el.querySelector('.visual-notes-sticky-editor')).toBeNull();
+    renderer.setBackgroundLock(bg, 'unlocked');
+    el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(el.querySelector('.visual-notes-sticky-editor')).not.toBeNull();
+  });
+
+  it('previews a preset without mutating the card before Apply', () => {
+    const { renderer } = setup([]);
+    renderer.app.vault.getName = () => 'test';
+    const commit = vi.fn();
+    const modal = new BackgroundModal(renderer.app, { style: { ...defaultStyle }, movement: 'Group', padding: 40 }, commit);
+    modal.open();
+    const preset = modal.contentEl.querySelector('select')!;
+    preset.value = 'Pastel gradient';
+    preset.dispatchEvent(new Event('change'));
+    expect(commit).not.toHaveBeenCalled();
+    const preview = modal.contentEl.querySelector<HTMLElement>('.vn-background-surface')!;
+    expect(preview.style.getPropertyValue('--vn-bg-fill')).toContain('linear-gradient');
+    modal.contentEl.querySelector<HTMLElement>('.mod-cta')!.click();
+    expect(commit).toHaveBeenCalledWith(expect.objectContaining({ style: expect.objectContaining({ fill: 'Linear' }) }), false);
+  });
+});
 
 describe('UI smoke: column sizing and navigation', () => {
   const makeColumn = (): ColumnCard => ({

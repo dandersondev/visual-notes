@@ -2293,6 +2293,154 @@ input.visual-notes-table-date-input {
 
 /* ── Group frame (native-Canvas-style spatial container) ────────── */
 
+.visual-notes-freeform-card.visual-notes-background-card {
+  /* Keep pasted backgrounds and "bring to front" below ordinary cards. */
+  z-index: calc(var(--card-z, 0) - 1000000);
+  background: transparent;
+  content-visibility: visible;
+  box-shadow: none;
+}
+
+.visual-notes-background-card.is-selected {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 3px;
+}
+
+.visual-notes-freeform-card.vn-locked-position {
+  cursor: default;
+}
+
+.visual-notes-freeform-card.vn-locked-position .visual-notes-card-resize-handle {
+  display: none;
+}
+
+.vn-background-lock {
+  display: none;
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  pointer-events: none;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  box-shadow: var(--shadow-s);
+}
+
+.visual-notes-background-card:is(:hover, .is-selected) .vn-background-lock {
+  display: flex;
+}
+
+.vn-background-lock svg {
+  width: 14px;
+  height: 14px;
+}
+
+.visual-notes-background-card.is-fixed {
+  cursor: default;
+}
+
+.vn-background-surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  pointer-events: none;
+  background: var(--vn-bg-fill);
+  border-radius: var(--vn-bg-radius);
+  border: var(--vn-bg-border);
+  box-shadow: var(--vn-bg-shadow);
+}
+
+.vn-background-surface.is-glass {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.vn-background-surface::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.2;
+}
+
+.vn-background-surface[data-texture="Paper"]::after {
+  background: repeating-linear-gradient(8deg, transparent 0 3px, #80634440 4px),
+    repeating-linear-gradient(96deg, transparent 0 2px, #ffffff80 3px);
+}
+
+.vn-background-surface[data-texture="Dots"]::after {
+  background: radial-gradient(circle, #000 1px, transparent 1.5px) 0 0 / 16px 16px;
+}
+
+.vn-background-surface[data-texture="Noise"]::after,
+.vn-background-surface[data-texture="Grain"]::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  filter: grayscale(1) contrast(220%);
+}
+
+.vn-background-surface[data-texture="Grain"]::after {
+  background-size: 280px;
+  opacity: 0.35;
+}
+
+.vn-bg-sampling {
+  opacity: 0;
+}
+
+.vn-background-preview {
+  position: sticky;
+  top: 0;
+  height: 125px;
+  background: repeating-conic-gradient(var(--background-secondary) 0 25%, var(--background-primary) 0 50%) 0 0 / 22px 22px;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.vn-background-preview .vn-background-surface {
+  inset: 18px 12%;
+}
+
+.vn-background-editor summary {
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+  border-top: 1px solid var(--background-modifier-border);
+  padding: 10px 0;
+}
+
+.vn-bg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: var(--font-ui-small);
+}
+
+.vn-bg-row > span:first-child {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+
+.vn-bg-row select {
+  max-width: 65%;
+}
+
+.vn-bg-row input[type="text"][maxlength="7"] {
+  width: 7em;
+  font-family: var(--font-monospace);
+}
+
+.vn-bg-row input[type="range"] + span {
+  width: 3ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .visual-notes-freeform-group-card {
   border: 2px solid var(--background-modifier-border);
   border-radius: 12px;
